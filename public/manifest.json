@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Focussend Module Assistant",
+  "version": "0.1.0",
+  "description": "提取 qd-china 文章，并通过可配置选择器协助填充 Focussend 母模板。",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "tabs", "scripting", "downloads", "sidePanel"],
+  "host_permissions": [
+    "https://www.qd-china.com/*",
+    "https://qd-china.com/*",
+    "http://www.qd-china.com/*",
+    "http://qd-china.com/*",
+    "https://main.focussend.com/*",
+    "https://*.focussend.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "打开 Focussend Module Assistant"
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.qd-china.com/*", "https://qd-china.com/*", "http://www.qd-china.com/*", "http://qd-china.com/*"],
+      "js": ["qdChinaContent.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://main.focussend.com/*", "https://*.focussend.com/*"],
+      "js": ["focussendContent.js"],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
+    }
+  ],
+  "web_accessible_resources": []
+}
