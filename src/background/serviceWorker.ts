@@ -1,6 +1,7 @@
 import { assertTargetRouteConnected, FrameRouteRegistry, sendToTargetRoute, type ExactFrameSender } from "./frameRouting";
-import { downloadImageBatch } from "./imageDownloader";
+import { downloadManagedArticleImages } from "./imageDownloader";
 import { createAppError, toAppError } from "../shared/errors";
+import { loadManagedArticleDownloads, saveManagedArticleDownloads } from "../shared/managedDownloads";
 import type { FrameInjectionDiagnostic, RuntimeMessage, RuntimeResponse } from "../shared/types";
 
 type PickerCommand = "start" | "stop" | "clear";
@@ -9,6 +10,20 @@ const BUILD_ID = "20260809-frame-routing-v1";
 const STORAGE_SCHEMA = 3;
 const frameRecords = new Map<number, Map<number, FrameInjectionDiagnostic>>();
 const routeRegistry = new FrameRouteRegistry();
+const managedDownloadStore = {
+  load: loadManagedArticleDownloads,
+  save: saveManagedArticleDownloads,
+};
+const downloadCleanupApi = {
+  removeFile: async (downloadId: number): Promise<void> => {
+    if (typeof chrome.downloads.removeFile !== "function") throw new Error("浏览器不支持删除下载文件。");
+    await chrome.downloads.removeFile(downloadId);
+  },
+  erase: async (query: chrome.downloads.DownloadQuery): Promise<number[]> => {
+    if (typeof chrome.downloads.erase !== "function") throw new Error("浏览器不支持清理下载记录。");
+    return chrome.downloads.erase(query);
+  },
+};
 
 const exactFrameSender: ExactFrameSender = async <T>(tabId: number, message: RuntimeMessage, options: { frameId: number }): Promise<T> => {
   return chrome.tabs.sendMessage(tabId, message, options) as Promise<T>;
@@ -215,14 +230,9 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       .then((response) => sendResponse(response.ok ? { ...response, data: { ...response.data, selectedFrame, writeFrame: selectedFrame } } : response));
     return true;
   }
-  if (candidate.type === "DOWNLOAD_IMAGE" && typeof candidate.url === "string" && typeof candidate.filename === "string") {
-    void chrome.downloads.download({ url: candidate.url, filename: candidate.filename, saveAs: true })
-      .then((id) => sendResponse({ ok: true, data: id }))
-      .catch((error: unknown) => sendResponse({ ok: false, error: toAppError(error, "下载图片失败。", "IMAGE_DOWNLOAD_FAILED") }));
-    return true;
-  }
-  if (candidate.type === "DOWNLOAD_IMAGES" && Array.isArray(candidate.requests)) {
-    void downloadImageBatch(candidate.requests, (options) => chrome.downloads.download(options))
+  if (candidate.type === "DOWNLOAD_IMAGES" && candidate.plan && typeof candidate.plan === "object" && (candidate.cleanupScope === "article" || candidate.cleanupScope === "item")) {
+    const request = message as Extract<RuntimeMessage, { type: "DOWNLOAD_IMAGES" }>;
+    void downloadManagedArticleImages(request.plan, request.cleanupScope, managedDownloadStore, (options) => chrome.downloads.download(options), downloadCleanupApi)
       .then((report) => sendResponse({ ok: true, data: report }))
       .catch((error: unknown) => sendResponse({ ok: false, error: toAppError(error, "批量下载图片失败。", "IMAGE_DOWNLOAD_FAILED") }));
     return true;

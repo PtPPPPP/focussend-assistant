@@ -56,4 +56,38 @@ describe("free layout UX", () => {
     expect(advanced).not.toContain("自动复制模块");
     expect(advanced).not.toContain("实验性自动填充");
   });
+
+  it("keeps chunk-list identity, scroll position and details state when selecting a chunk", async () => {
+    const source = article([
+      { id: "normal-1", type: "paragraph", text: "普通文字", textAlignment: "normal", enabled: true },
+      { id: "center-1", type: "paragraph", text: "居中文字", textAlignment: "centered", paragraphStyle: "text-align:center", enabled: true },
+    ]);
+    const app = appWithState(source);
+    Object.assign(app as unknown as Record<string, unknown>, {
+      state: { ...(app as unknown as { state: StoredState }).state, article: source },
+    });
+    Object.assign(app as unknown as Record<string, unknown>, {
+      activeUrl: "https://main.focussend.com/",
+      health: { expectedContext: "focussend", connected: true, frames: [] },
+    });
+    const root = (app as unknown as { root: HTMLElement }).root;
+    (app as unknown as { render: () => void }).render();
+    const list = root.querySelector<HTMLElement>(".chunk-list");
+    const details = root.querySelector<HTMLDetailsElement>(".advanced-panel");
+    const cards = [...root.querySelectorAll<HTMLElement>("[data-chunk-select]")];
+    expect(list).toBeTruthy();
+    expect(details).toBeTruthy();
+    expect(cards).toHaveLength(2);
+    list!.scrollTop = 160;
+    details!.open = true;
+
+    await (app as unknown as { selectChunk: (chunkId: string) => Promise<void> }).selectChunk(cards[1]!.dataset.chunkSelect!);
+
+    expect(root.querySelector(".chunk-list")).toBe(list);
+    expect(root.querySelector<HTMLElement>(".chunk-list")?.scrollTop).toBe(160);
+    expect(root.querySelector<HTMLDetailsElement>(".advanced-panel")?.open).toBe(true);
+    expect(cards[0]?.classList.contains("is-selected")).toBe(false);
+    expect(cards[1]?.classList.contains("is-selected")).toBe(true);
+    expect(cards[1]?.getAttribute("aria-pressed")).toBe("true");
+  });
 });

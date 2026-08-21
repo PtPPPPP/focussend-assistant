@@ -2,7 +2,7 @@ import { addSelector, DEFAULT_FOCUSSEND_SELECTORS } from "../config/focussendSel
 import { DEFAULT_EMAIL_STYLE_PRESET } from "../config/emailStylePreset";
 import { downloadImages, getActiveTab, getFrameInjectionDiagnostics, getFrameRouteInspector, pingContentScript, placeTextChunk, runRoutedFroalaTest, runRoutedSmokeTest, sendToTab, setTextTargetPicker } from "../shared/messaging";
 import { clearLogs, loadStoredState, saveArticle, saveStoredState } from "../shared/storage";
-import { buildImageDownloadPlan, createAsciiImageFilename } from "../shared/imageDownloads";
+import { buildImageDownloadPlan } from "../shared/imageDownloads";
 import { logger } from "../shared/logger";
 import { getChunk, getChunkState, selectChunk, setChunkPlacementState, syncLayoutSession } from "../focussend/layoutSession";
 import type { ArticleBlock, ChunkPlacementStatus, ContentScriptPing, ExactWriteTargetInfo, ExactWriteTargetPickFailure, FrameInjectionDiagnostic, FrameRouteInspector, LayoutSession, ModuleChunk, ParsedArticle, RuntimeResponse, RuntimeEvent, SelectorPick, StoredState, TextPlacementResult } from "../shared/types";
@@ -42,6 +42,13 @@ interface ContentScriptHealth {
   frames: FrameInjectionDiagnostic[];
 }
 
+type FeedbackKind = "success" | "warning" | "error";
+
+interface Feedback {
+  kind: FeedbackKind;
+  message: string;
+}
+
 export class AssistantApp {
   private readonly root: HTMLElement;
   private state: StoredState = {
@@ -71,6 +78,7 @@ export class AssistantApp {
   private batchImageDownloadPending = false;
   private batchImageDownloadStatus: string | null = null;
   private textCopyStatus: string | null = null;
+  private feedback: Feedback | null = null;
 
   constructor(root: HTMLElement) { this.root = root; }
 
@@ -117,11 +125,24 @@ export class AssistantApp {
         <button id="refresh" class="icon-button" title="刷新">↻</button>
       </header>
       ${this.renderConnectionStatus(qd, focussend)}
+      <div id="app-feedback">${this.renderFeedback()}</div>
       ${this.renderArticleHome(article, qd, focussend)}
       ${this.renderTaskWorkspace(article, focussend)}
       ${this.renderAdvancedSettings(article, qd, focussend)}
     `;
     this.bindEvents();
+  }
+
+  private renderFeedback(): string {
+    if (!this.feedback) return "";
+    return `<div class="feedback feedback-${this.feedback.kind}" role="status">${escapeHtml(this.feedback.message)}</div>`;
+  }
+
+  private setFeedback(feedback: Feedback): void {
+    this.feedback = feedback;
+    const container = this.root.querySelector<HTMLElement>("#app-feedback");
+    if (container) container.innerHTML = this.renderFeedback();
+    else this.render();
   }
 
   private renderConnectionStatus(qd: boolean, focussend: boolean): string {
@@ -151,7 +172,7 @@ export class AssistantApp {
       <div class="progress"><div style="width:${session.chunks.length ? Math.round((placedCount / session.chunks.length) * 100) : 0}%"></div></div>
       <div class="chunk-filters">${this.renderChunkFilter("all", "全部")}${this.renderChunkFilter("unplaced", "未放置")}${this.renderChunkFilter("placed", "已放置")}${this.renderChunkFilter("text", "文字")}${this.renderChunkFilter("image", "图片")}</div>
       <div class="chunk-list">${visibleChunks.map((chunk) => this.renderChunkCard(chunk, session)).join("") || "<p class=\"empty\">当前筛选没有内容块。</p>"}</div>
-      ${selected ? this.renderSelectedChunk(selected, session) : `<p class="empty">点击上面的任意内容块查看详情。</p>`}
+      <div id="selected-chunk-panel">${selected ? this.renderSelectedChunk(selected, session) : `<p class="empty">点击上面的任意内容块查看详情。</p>`}</div>
       ${lockNotice}${pending}</section>`;
   }
 
@@ -174,7 +195,8 @@ export class AssistantApp {
     const state = getChunkState(session, chunk.id);
     const label = chunk.type === "image" ? `图片 ${chunk.imageBlock.imageIndex ?? ""}` : chunk.type === "title" ? "标题" : chunk.alignment === "center" ? "居中文字" : "普通文字";
     const preview = chunk.type === "image" ? chunk.imageBlock.alt || chunk.imageBlock.caption || "图片内容" : chunk.text;
-    return `<button class="chunk-card ${session.selectedChunkId === chunk.id ? "is-selected" : ""}" data-chunk-select="${escapeHtml(chunk.id)}"><span class="chunk-card-icon">${chunk.type === "image" ? "▧" : "▤"}</span><span class="chunk-card-copy"><strong>${escapeHtml(label)}</strong><small>${escapeHtml(preview.slice(0, 100))}</small></span><span class="chunk-status chunk-status-${state.status}">${this.chunkStatusLabel(state.status)}</span></button>`;
+    const selected = session.selectedChunkId === chunk.id;
+    return `<button class="chunk-card ${selected ? "is-selected" : ""}" data-chunk-select="${escapeHtml(chunk.id)}" aria-pressed="${selected}"><span class="chunk-card-icon">${chunk.type === "image" ? "▧" : "▤"}</span><span class="chunk-card-copy"><strong>${escapeHtml(label)}</strong><small>${escapeHtml(preview.slice(0, 100))}</small></span><span class="chunk-status chunk-status-${state.status}">${this.chunkStatusLabel(state.status)}</span></button>`;
   }
 
   private renderSelectedChunk(chunk: ModuleChunk, session: LayoutSession): string {
@@ -310,14 +332,7 @@ export class AssistantApp {
       this.render();
     }));
     this.root.querySelectorAll<HTMLElement>("[data-chunk-select]").forEach((element) => element.addEventListener("click", () => void this.selectChunk(element.dataset.chunkSelect ?? "")));
-    this.root.querySelector("#place-selected-chunk")?.addEventListener("click", () => void this.placeSelectedChunk());
-    this.root.querySelector("#reselect-selected-text")?.addEventListener("click", () => void this.placeSelectedChunk());
-    this.root.querySelector("#cancel-placement")?.addEventListener("click", () => void this.cancelPlacement());
-    this.root.querySelector("#copy-selected-text")?.addEventListener("click", () => void this.copySelectedText());
-    this.root.querySelector("#mark-selected-placed")?.addEventListener("click", () => void this.markSelectedChunk("placed"));
-    this.root.querySelector("#skip-selected-chunk")?.addEventListener("click", () => void this.markSelectedChunk("skipped"));
-    this.root.querySelector("[data-selected-image-action='copy']")?.addEventListener("click", () => void this.copySelectedImageUrl());
-    this.root.querySelector("[data-selected-image-action='download']")?.addEventListener("click", () => this.downloadSelectedImage());
+    this.bindSelectedChunkEvents(this.root);
     this.root.querySelector("#selectors")?.addEventListener("click", () => this.showSelectors());
     this.root.querySelector("#copy-logs")?.addEventListener("click", () => void navigator.clipboard.writeText(this.logsAsText()));
     this.root.querySelector("#export-logs")?.addEventListener("click", () => this.exportJson("focussend-logs.json", this.state.logs));
@@ -333,7 +348,35 @@ export class AssistantApp {
     if (!session.chunkStates[chunkId]) return;
     this.state.layoutSession = selectChunk(session, chunkId);
     await saveStoredState(this.state);
-    this.render();
+    this.updateChunkSelection(chunkId);
+  }
+
+  private updateChunkSelection(nextChunkId: string | null): void {
+    this.root.querySelectorAll<HTMLElement>("[data-chunk-select]").forEach((element) => {
+      const selected = element.dataset.chunkSelect === nextChunkId;
+      element.classList.toggle("is-selected", selected);
+      element.setAttribute("aria-pressed", String(selected));
+    });
+
+    const panel = this.root.querySelector<HTMLElement>("#selected-chunk-panel");
+    if (!panel || !this.state.article) return;
+    const session = this.sessionFor(this.state.article);
+    const selected = getChunk(session, nextChunkId);
+    panel.innerHTML = selected
+      ? this.renderSelectedChunk(selected, session)
+      : `<p class="empty">点击上面的任意内容块查看详情。</p>`;
+    this.bindSelectedChunkEvents(panel);
+  }
+
+  private bindSelectedChunkEvents(scope: ParentNode): void {
+    scope.querySelector("#place-selected-chunk")?.addEventListener("click", () => void this.placeSelectedChunk());
+    scope.querySelector("#reselect-selected-text")?.addEventListener("click", () => void this.placeSelectedChunk());
+    scope.querySelector("#cancel-placement")?.addEventListener("click", () => void this.cancelPlacement());
+    scope.querySelector("#copy-selected-text")?.addEventListener("click", () => void this.copySelectedText());
+    scope.querySelector("#mark-selected-placed")?.addEventListener("click", () => void this.markSelectedChunk("placed"));
+    scope.querySelector("#skip-selected-chunk")?.addEventListener("click", () => void this.markSelectedChunk("skipped"));
+    scope.querySelector("[data-selected-image-action='copy']")?.addEventListener("click", () => void this.copySelectedImageUrl());
+    scope.querySelector("[data-selected-image-action='download']")?.addEventListener("click", () => void this.downloadSelectedImage());
   }
 
   private async placeSelectedChunk(): Promise<void> {
@@ -392,6 +435,12 @@ export class AssistantApp {
     return chunk?.type === "image" ? chunk.imageBlock : null;
   }
 
+  private selectedArticleImage(): ParsedArticle["images"][number] | null {
+    const imageBlock = this.selectedImage();
+    if (!imageBlock || !this.state.article) return null;
+    return this.state.article.images.find((image) => image.index === imageBlock.imageIndex) ?? null;
+  }
+
   private async copySelectedImageUrl(): Promise<void> {
     const image = this.selectedImage();
     if (!image?.src) return this.showError("所选图片没有 URL。");
@@ -399,38 +448,37 @@ export class AssistantApp {
     await logger.info("已复制所选图片 URL。" );
   }
 
-  private downloadSelectedImage(): void {
-    const image = this.selectedImage();
-    if (!image) return;
-    const url = safeHttpUrl(image.src ?? "");
-    if (!url) return this.showError("图片 URL 不是可下载的 http(s) 地址。");
-    void chrome.downloads.download({ url, filename: `focussend/article-images/${createAsciiImageFilename(image.imageIndex ?? 1, url)}`, saveAs: true });
+  private async downloadSelectedImage(): Promise<void> {
+    const image = this.selectedArticleImage();
+    if (!image || !this.state.article) return;
+    await this.downloadArticleImage(this.state.article, image.id);
   }
 
   private async downloadAllImages(): Promise<void> {
     if (!this.state.article || this.batchImageDownloadPending) return;
     const plan = buildImageDownloadPlan(this.state.article);
-    if (plan.requests.length === 0) {
+    if (plan.items.length === 0) {
       this.batchImageDownloadStatus = plan.skipped.length > 0 ? "没有有效的图片下载地址。" : "当前文章没有图片。";
+      this.feedback = { kind: "warning", message: this.batchImageDownloadStatus };
       this.render();
       return;
     }
 
     this.batchImageDownloadPending = true;
-    this.batchImageDownloadStatus = `正在创建 ${plan.requests.length} 个下载任务…`;
+    this.batchImageDownloadStatus = "正在准备 " + plan.items.length + " 个下载任务…";
     this.render();
     try {
-      const response = await downloadImages(plan.requests);
+      const response = await downloadImages(plan, "article");
       if (!response.ok || !response.data) {
         const message = this.responseError(response.error, "批量下载图片失败，请重试。");
         this.batchImageDownloadStatus = message;
+        this.feedback = { kind: "error", message };
         await logger.error(message);
       } else {
-        const failed = response.data.failed.length + plan.skipped.length;
-        this.batchImageDownloadStatus = failed === 0
-          ? `已开始下载 ${response.data.started} 张图片。`
-          : `已开始下载 ${response.data.started} 张，${failed} 张失败。`;
-        if (failed === 0) await logger.info(this.batchImageDownloadStatus);
+        const feedback = this.downloadFeedback(response.data);
+        this.batchImageDownloadStatus = feedback.message.replace(/\n/g, " ");
+        this.feedback = feedback;
+        if (feedback.kind === "success") await logger.info(this.batchImageDownloadStatus);
         else await logger.warn(this.batchImageDownloadStatus);
       }
     } finally {
@@ -438,6 +486,37 @@ export class AssistantApp {
       this.batchImageDownloadPending = false;
       this.render();
     }
+  }
+
+  private async downloadArticleImage(article: ParsedArticle, imageId: string): Promise<void> {
+    const plan = buildImageDownloadPlan(article, [imageId]);
+    if (plan.items.length === 0) {
+      const skipped = plan.skipped[0];
+      this.setFeedback({ kind: "error", message: skipped?.message ?? "当前图片没有可下载地址。" });
+      return;
+    }
+    const response = await downloadImages(plan, "item");
+    if (!response.ok || !response.data) {
+      this.setFeedback({ kind: "error", message: this.responseError(response.error, "图片下载失败，请重试。") });
+      return;
+    }
+    this.setFeedback(this.downloadFeedback(response.data));
+  }
+
+  private downloadFeedback(report: { started: number; failed: Array<{ filename: string; message: string }>; warnings: string[] }): Feedback {
+    const lines = ["下载完成：" + report.started + " 张"];
+    if (report.failed.length) {
+      lines.push("失败：" + report.failed.length);
+      lines.push(...report.failed.map((failure) => failure.filename + "：" + failure.message));
+    }
+    if (report.warnings.length) {
+      lines.push("清理提醒：" + report.warnings.length);
+      lines.push(...report.warnings);
+    }
+    return {
+      kind: report.failed.length ? "error" : report.warnings.length ? "warning" : "success",
+      message: lines.join("\\n"),
+    };
   }
 
   private bindBlock(element: HTMLElement): void {
@@ -468,11 +547,7 @@ export class AssistantApp {
     const image = this.state.article?.images.find((item) => item.id === id);
     if (!image || !this.state.article) return;
     element.querySelector("[data-image-action='copy']")?.addEventListener("click", () => void navigator.clipboard.writeText(image.src));
-    element.querySelector("[data-image-action='download']")?.addEventListener("click", () => {
-      const url = safeHttpUrl(image.src);
-      if (!url) return this.showError("图片 URL 不是可下载的 http(s) 地址。");
-      void chrome.downloads.download({ url, filename: `focussend/article-images/${createAsciiImageFilename(image.index, url)}`, saveAs: true });
-    });
+    element.querySelector("[data-image-action='download']")?.addEventListener("click", () => void this.downloadArticleImage(this.state.article as ParsedArticle, image.id));
     element.querySelector("[data-image-action='handled']")?.addEventListener("click", () => { image.handled = !image.handled; void saveArticle(this.state.article as ParsedArticle).then(() => this.refresh()); });
   }
 

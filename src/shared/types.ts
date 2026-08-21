@@ -314,8 +314,41 @@ export interface TextPlacementResult {
 export interface BatchImageDownloadReport {
   total: number;
   started: number;
+  succeeded: Array<{ imageId: string; filename: string; downloadId: number }>;
   failed: Array<{ filename: string; message: string }>;
+  warnings: string[];
 }
+
+export interface ArticleImageDownloadItem {
+  imageId: string;
+  url: string;
+  filename: string;
+  relativePath: string;
+}
+
+export interface ArticleImageDownloadPlan {
+  articleKey: string;
+  articleTitle: string;
+  folderName: string;
+  items: ArticleImageDownloadItem[];
+  skipped: Array<{ imageId: string; filename: string; message: string }>;
+}
+
+export interface ManagedArticleDownloadFile {
+  imageId: string;
+  filename: string;
+  downloadId?: number;
+}
+
+export interface ManagedArticleDownloads {
+  articleKey: string;
+  articleTitle: string;
+  folderName: string;
+  files: ManagedArticleDownloadFile[];
+  updatedAt: number;
+}
+
+export type DownloadCleanupScope = "article" | "item";
 
 export interface LogEntry {
   id: string;
@@ -352,7 +385,7 @@ export type RuntimeMessage =
   | { type: "RUN_FOCUSSEND_LIVE_PROBE" }
   | { type: "RUN_FOCUSSEND_SMOKE_TEST"; targetId: string }
   | { type: "RUN_ROUTED_SMOKE_TEST"; targetId: string }
-  | { type: "DOWNLOAD_IMAGES"; requests: Array<{ url: string; filename: string }> };
+  | { type: "DOWNLOAD_IMAGES"; plan: ArticleImageDownloadPlan; cleanupScope: DownloadCleanupScope };
 
 export type RuntimeEvent =
   | { type: "CONTENT_SCRIPT_HELLO"; context: ContentScriptPing["context"]; url: string; isTopFrame: boolean }

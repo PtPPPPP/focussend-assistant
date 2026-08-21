@@ -1,5 +1,6 @@
 import { stableSelector, isVisible } from "../utils/dom";
-import { createImageFilename, normalizeText, textForHtml } from "../utils/text";
+import { createAsciiImageFilename } from "../shared/imageDownloads";
+import { normalizeText, textForHtml } from "../utils/text";
 import type { ArticleBlock, ArticleImage, ParsedArticle } from "../shared/types";
 import { sanitizeRichTextHtml } from "../shared/richText";
 
@@ -342,8 +343,8 @@ function collectBody(region: Omit<ArticleRegion, "endNode">, baseUrl: string): C
   return { blocks, images, endNode, linkTextLength };
 }
 
-function uniqueImages(images: ArticleImage[], title: string): ArticleImage[] {
-  return images.map((image, index) => ({ ...image, id: `image-${index + 1}`, index: index + 1, filename: createImageFilename(index + 1, title, image.src) }));
+function uniqueImages(images: ArticleImage[]): ArticleImage[] {
+  return images.map((image, index) => ({ ...image, id: `image-${index + 1}`, index: index + 1, filename: createAsciiImageFilename(index + 1, image.src) }));
 }
 
 function applyImageContext(blocks: ArticleBlock[], images: ArticleImage[]): ArticleBlock[] {
@@ -455,7 +456,7 @@ export const qdChinaAdapter: ArticleAdapter = {
     const publishedAt = dateValue(region.dateElement);
     const quality = scoreBody(title, publishedAt, body);
     if (!quality.reliable) throw new Error("未能可靠识别 QD China 正文，请运行正文诊断。");
-    const images = uniqueImages(body.images, title);
+    const images = uniqueImages(body.images);
     const blocks = applyImageContext(body.blocks, images);
     return {
       version: 1,

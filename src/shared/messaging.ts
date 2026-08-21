@@ -1,4 +1,4 @@
-import type { BatchImageDownloadReport, ContentScriptPing, FrameInjectionDiagnostic, FrameRouteInspector, RuntimeMessage, RuntimeResponse } from "./types";
+import type { ArticleImageDownloadPlan, BatchImageDownloadReport, ContentScriptPing, DownloadCleanupScope, FrameInjectionDiagnostic, FrameRouteInspector, RuntimeMessage, RuntimeResponse } from "./types";
 import { createAppError, toAppError } from "./errors";
 
 export type ContentScriptFile = "qdChinaContent.js" | "focussendContent.js";
@@ -44,8 +44,8 @@ export function runRoutedSmokeTest(targetId: string): Promise<RuntimeResponse> {
   return sendToBackground({ type: "RUN_ROUTED_SMOKE_TEST", targetId });
 }
 
-export function downloadImages(requests: Array<{ url: string; filename: string }>): Promise<RuntimeResponse<BatchImageDownloadReport>> {
-  return sendToBackground({ type: "DOWNLOAD_IMAGES", requests }, "图片下载任务没有返回结果，请重试。");
+export function downloadImages(plan: ArticleImageDownloadPlan, cleanupScope: DownloadCleanupScope): Promise<RuntimeResponse<BatchImageDownloadReport>> {
+  return sendToBackground({ type: "DOWNLOAD_IMAGES", plan, cleanupScope }, "图片下载任务没有返回结果，请重试。");
 }
 
 export async function getFrameRouteInspector(tabId: number): Promise<FrameRouteInspector | null> {
