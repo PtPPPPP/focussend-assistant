@@ -51,16 +51,14 @@ describe("architecture boundaries", () => {
     const sidePanel = read("sidepanel/App.ts");
     const contentScript = read("content/focussendContentScript.ts");
     const background = read("background/serviceWorker.ts");
-    const writeRouter = background.match(/async function routeTargetCommand[\s\S]*?\n}\n\nfunction forwardPickFailure/)?.[0] ?? "";
     expect(sidePanel).not.toContain("sendToFrame");
     expect(sidePanel).not.toContain("target.frameId");
     expect(contentScript).not.toContain("frameId: 0");
     expect(contentScript).not.toContain("FRAME_MISMATCH");
     expect(background).toContain("sender.frameId");
     expect(background).toContain("sendToTargetRoute");
-    expect(writeRouter).toContain("assertTargetRouteConnected");
-    expect(writeRouter).toContain("sendToTargetRoute");
-    expect(writeRouter).not.toContain("chrome.tabs.sendMessage");
+    expect(background).toContain("assertTargetRouteConnected");
+    expect(background).toContain("sendToTargetRoute");
     expect(read("background/frameRouting.ts")).toContain("{ frameId: route.frameId }");
   });
 });

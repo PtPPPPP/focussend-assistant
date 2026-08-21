@@ -3,7 +3,6 @@ import { DEFAULT_EMAIL_STYLE_PRESET } from "../config/emailStylePreset";
 import { downloadImages, getActiveTab, getFrameInjectionDiagnostics, getFrameRouteInspector, pingContentScript, placeTextChunk, runRoutedFroalaTest, runRoutedSmokeTest, sendToTab, setTextTargetPicker } from "../shared/messaging";
 import { clearLogs, loadStoredState, saveArticle, saveStoredState } from "../shared/storage";
 import { buildImageDownloadPlan, createAsciiImageFilename } from "../shared/imageDownloads";
-import { collectArticleTextModules, copyRichText } from "../shared/articleTextModules";
 import { logger } from "../shared/logger";
 import { getChunk, getChunkState, selectChunk, setChunkPlacementState, syncLayoutSession } from "../focussend/layoutSession";
 import type { ArticleBlock, ChunkPlacementStatus, ContentScriptPing, ExactWriteTargetInfo, ExactWriteTargetPickFailure, FrameInjectionDiagnostic, FrameRouteInspector, LayoutSession, ModuleChunk, ParsedArticle, RuntimeResponse, RuntimeEvent, SelectorPick, StoredState, TextPlacementResult } from "../shared/types";
@@ -119,19 +118,10 @@ export class AssistantApp {
       </header>
       ${this.renderConnectionStatus(qd, focussend)}
       ${this.renderArticleHome(article, qd, focussend)}
-      ${this.renderTextCollection(article)}
       ${this.renderTaskWorkspace(article, focussend)}
       ${this.renderAdvancedSettings(article, qd, focussend)}
     `;
     this.bindEvents();
-  }
-
-  private renderTextCollection(article?: ParsedArticle): string {
-    if (!article) return "";
-    const modules = collectArticleTextModules(article.blocks);
-    return `<section class="card text-collection-card"><div class="section-title"><div><div class="eyebrow">文字采集</div><h2>发现 ${modules.length} 个文字模块</h2></div><span>按原文顺序</span></div>
-      <div class="text-module-list">${modules.map((module, index) => `<article class="text-module-item" data-text-module-id="${escapeHtml(module.id)}"><div class="text-module-head"><div><strong>模块 ${index + 1}</strong><small>${module.alignment === "center" ? "居中文字" : "普通文字"} · 共 ${module.blocks.length} 段</small></div><span class="alignment-badge alignment-${module.alignment}">${module.alignment === "center" ? "居中" : "普通"}</span></div><details><summary>预览</summary><div class="text-module-preview">${escapeHtml(module.plainText)}</div></details><div class="button-row"><button data-text-module-action="rich">复制带格式</button><button data-text-module-action="plain" class="secondary">复制纯文本</button></div></article>`).join("") || '<p class="empty">没有识别到正文文字模块。</p>'}</div>
-      ${this.textCopyStatus ? `<p class="empty">${escapeHtml(this.textCopyStatus)}</p>` : ""}</section>`;
   }
 
   private renderConnectionStatus(qd: boolean, focussend: boolean): string {
@@ -324,7 +314,6 @@ export class AssistantApp {
     this.root.querySelector("#reselect-selected-text")?.addEventListener("click", () => void this.placeSelectedChunk());
     this.root.querySelector("#cancel-placement")?.addEventListener("click", () => void this.cancelPlacement());
     this.root.querySelector("#copy-selected-text")?.addEventListener("click", () => void this.copySelectedText());
-    this.root.querySelectorAll<HTMLElement>("[data-text-module-id]").forEach((element) => this.bindTextModule(element));
     this.root.querySelector("#mark-selected-placed")?.addEventListener("click", () => void this.markSelectedChunk("placed"));
     this.root.querySelector("#skip-selected-chunk")?.addEventListener("click", () => void this.markSelectedChunk("skipped"));
     this.root.querySelector("[data-selected-image-action='copy']")?.addEventListener("click", () => void this.copySelectedImageUrl());
@@ -395,27 +384,6 @@ export class AssistantApp {
     if (!chunk || chunk.type === "image") return;
     await navigator.clipboard.writeText(chunk.text);
     await logger.info("已复制所选内容块纯文本。" );
-  }
-
-  private bindTextModule(element: HTMLElement): void {
-    const moduleId = element.dataset.textModuleId;
-    if (!moduleId) return;
-    element.querySelector("[data-text-module-action='rich']")?.addEventListener("click", () => void this.copyCollectedTextModule(moduleId, true));
-    element.querySelector("[data-text-module-action='plain']")?.addEventListener("click", () => void this.copyCollectedTextModule(moduleId, false));
-  }
-
-  private async copyCollectedTextModule(moduleId: string, rich: boolean): Promise<void> {
-    if (!this.state.article) return this.showError("还没有采集文章。");
-    const module = collectArticleTextModules(this.state.article.blocks).find((item) => item.id === moduleId);
-    if (!module) return this.showError("文字模块已经变化，请重新采集文章。");
-    try {
-      const format = rich ? await copyRichText(module.html, module.plainText) : await navigator.clipboard.writeText(module.plainText).then(() => "plain" as const);
-      this.textCopyStatus = `${module.alignment === "center" ? "居中" : "普通"}文字模块已复制${rich && format === "plain" ? "（当前浏览器仅支持纯文本）" : ""}。`;
-      await logger.info(this.textCopyStatus);
-      this.render();
-    } catch (error) {
-      this.showError(error instanceof Error ? `复制失败：${error.message}` : "复制失败，请重试。");
-    }
   }
 
   private selectedImage(): ArticleBlock | null {

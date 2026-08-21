@@ -51,24 +51,6 @@ describe("free layout UX", () => {
     expect(images).toContain('id="download-all-images"');
   });
 
-  it("renders ordered text modules with rich and plain copy actions", () => {
-    const source = article([
-      { id: "normal", type: "paragraph", text: "正文", textAlignment: "normal", enabled: true },
-      { id: "centered", type: "paragraph", text: "居中", textAlignment: "centered", enabled: true },
-      { id: "normal-2", type: "paragraph", text: "正文 2", textAlignment: "normal", enabled: true },
-    ]);
-    const app = appWithState(source);
-    const state = (app as unknown as { state: StoredState }).state;
-    state.article = source;
-    const html = (app as unknown as { renderTextCollection: (article: ParsedArticle) => string }).renderTextCollection(source);
-    expect(html).toContain("发现 3 个文字模块");
-    expect(html).toContain("模块 1");
-    expect(html).toContain("普通文字 · 共 1 段");
-    expect(html).toContain("居中文字 · 共 1 段");
-    expect(html.match(/data-text-module-action="rich"/g)).toHaveLength(3);
-    expect(html.match(/data-text-module-action="plain"/g)).toHaveLength(3);
-  });
-
   it("does not expose the removed auto-fill workflow", () => {
     const advanced = (appWithState() as unknown as { renderAdvancedSettings: (article: ParsedArticle | undefined, qd: boolean, focussend: boolean) => string }).renderAdvancedSettings(undefined, false, true);
     expect(advanced).not.toContain("自动复制模块");

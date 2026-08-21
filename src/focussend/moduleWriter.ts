@@ -1,5 +1,5 @@
 import type { EditorContext, EmailStyle, FocussendSelectorConfig, RichTextPayload, RichTextVerificationResult, RichTextWriteResult } from "../shared/types";
-import { dispatchInputEvents, isHTMLElement, isTextInput, queryFirst, readElementText, stableSelector } from "../utils/dom";
+import { dispatchInputEvents, focusWithoutScroll, isHTMLElement, isTextInput, queryFirst, readElementText, stableSelector } from "../utils/dom";
 import { normalizeText } from "../utils/text";
 
 export function detectEditorContext(element: HTMLElement): EditorContext {
@@ -33,7 +33,7 @@ function writeInput(element: HTMLInputElement | HTMLTextAreaElement, value: stri
   const prototype = element.tagName.toLowerCase() === "textarea" ? view?.HTMLTextAreaElement.prototype : view?.HTMLInputElement.prototype;
   const setter = prototype && Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   if (!setter) throw new Error("无法写入当前输入框。");
-  element.focus();
+  focusWithoutScroll(element);
   setter.call(element, value);
   dispatchInputEvents(element);
 }
@@ -48,7 +48,7 @@ function selectAll(element: HTMLElement): Range {
 }
 
 function insertHtmlWithRange(element: HTMLElement, html: string): void {
-  element.focus();
+  focusWithoutScroll(element);
   const range = selectAll(element);
   range.deleteContents();
   const fragment = range.createContextualFragment(html);
@@ -58,7 +58,7 @@ function insertHtmlWithRange(element: HTMLElement, html: string): void {
 }
 
 function insertHtmlWithCommand(element: HTMLElement, html: string): boolean {
-  element.focus();
+  focusWithoutScroll(element);
   selectAll(element);
   const command = element.ownerDocument.execCommand;
   if (typeof command !== "function") return false;

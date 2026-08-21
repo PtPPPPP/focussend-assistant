@@ -82,6 +82,43 @@ export function dispatchInputEvents(element: HTMLElement): void {
   element.dispatchEvent(new Event("blur", { bubbles: true }));
 }
 
+interface ScrollSnapshot { element: Element; left: number; top: number; }
+
+function scrollSnapshots(element: HTMLElement): ScrollSnapshot[] {
+  const snapshots: ScrollSnapshot[] = [];
+  const seen = new Set<Element>();
+  let current: Element | null = element;
+  while (current) {
+    if (!seen.has(current)) {
+      seen.add(current);
+      snapshots.push({ element: current, left: (current as HTMLElement).scrollLeft ?? 0, top: (current as HTMLElement).scrollTop ?? 0 });
+    }
+    current = current.parentElement;
+  }
+  const scrollingElement = element.ownerDocument.scrollingElement;
+  if (scrollingElement && !seen.has(scrollingElement)) snapshots.push({ element: scrollingElement, left: scrollingElement.scrollLeft, top: scrollingElement.scrollTop });
+  return snapshots;
+}
+
+export function focusWithoutScroll(element: HTMLElement): void {
+  try {
+    element.focus({ preventScroll: true });
+    return;
+  } catch {
+    // Restore only scroll changed by this legacy focus fallback.
+  }
+  const view = element.ownerDocument.defaultView;
+  const viewport = { x: view?.scrollX ?? 0, y: view?.scrollY ?? 0 };
+  const snapshots = scrollSnapshots(element);
+  element.focus();
+  if (view && (view.scrollX !== viewport.x || view.scrollY !== viewport.y)) view.scrollTo(viewport.x, viewport.y);
+  for (const snapshot of snapshots) {
+    const scrollable = snapshot.element as HTMLElement;
+    if (scrollable.scrollLeft !== snapshot.left) scrollable.scrollLeft = snapshot.left;
+    if (scrollable.scrollTop !== snapshot.top) scrollable.scrollTop = snapshot.top;
+  }
+}
+
 export function queryFirst(root: ParentNode, selectors: string[]): Element | null {
   for (const selector of selectors) {
     try {

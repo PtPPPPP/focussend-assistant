@@ -1,6 +1,5 @@
 import { debugArticleRegion, qdChinaAdapter } from "../sites/qdChinaAdapter";
 import { toAppError } from "../shared/errors";
-import { collectArticleTextModules } from "../shared/articleTextModules";
 import type { ContentScriptPing, RuntimeMessage, RuntimeResponse } from "../shared/types";
 
 void chrome.runtime.sendMessage({ type: "CONTENT_SCRIPT_HELLO", context: "qd-china", url: location.href, isTopFrame: window.top === window });
@@ -20,12 +19,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       const response: RuntimeResponse = { ok: true, data };
       sendResponse(response);
     } else {
-      const data = qdChinaAdapter.extractArticle(document);
-      const modules = collectArticleTextModules(data.blocks);
-      console.debug("[QD Helper] Article container found");
-      console.debug(`[QD Helper] text modules = ${modules.length}`);
-      console.debug(`[QD Helper] center modules = ${modules.filter((module) => module.alignment === "center").length}`);
-      console.debug(`[QD Helper] normal modules = ${modules.filter((module) => module.alignment === "normal").length}`);
+    const data = qdChinaAdapter.extractArticle(document);
+    console.debug(`[QD Helper] article collected: ${data.blocks.length} blocks, ${data.images.length} images`);
       const response: RuntimeResponse = { ok: true, data };
       sendResponse(response);
     }
