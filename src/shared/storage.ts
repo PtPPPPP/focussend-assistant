@@ -70,8 +70,9 @@ function normalizeStoredState(candidate: LegacyStoredState): StoredState {
 }
 
 let memoryState: StoredState = createDefaultState();
+let storageWriteQueue: Promise<void> = Promise.resolve();
 
-export async function loadStoredState(): Promise<StoredState> {
+async function loadStoredStateImmediate(): Promise<StoredState> {
   if (!hasChromeStorage()) {
     memoryState = normalizeStoredState(memoryState);
     return structuredClone(memoryState);
@@ -87,18 +88,35 @@ export async function loadStoredState(): Promise<StoredState> {
   return structuredClone(state);
 }
 
-export async function saveStoredState(state: StoredState): Promise<void> {
+async function saveStoredStateImmediate(state: StoredState): Promise<void> {
   memoryState = structuredClone(state);
   if (hasChromeStorage()) await chrome.storage.local.set({ [STORAGE_KEY]: memoryState });
+}
+
+export function loadStoredState(): Promise<StoredState> {
+  return loadStoredStateImmediate();
+}
+
+function enqueueStorageWrite<T>(operation: () => Promise<T>): Promise<T> {
+  const queued = storageWriteQueue.then(operation);
+  storageWriteQueue = queued.then(() => undefined, () => undefined);
+  return queued;
+}
+
+export function saveStoredState(state: StoredState): Promise<void> {
+  const snapshot = structuredClone(state);
+  return enqueueStorageWrite(() => saveStoredStateImmediate(snapshot));
 }
 
 export async function updateStoredState(
   update: Partial<StoredState> | ((state: StoredState) => StoredState),
 ): Promise<StoredState> {
-  const state = await loadStoredState();
-  const next = typeof update === "function" ? update(state) : { ...state, ...update };
-  await saveStoredState(next);
-  return next;
+  return enqueueStorageWrite(async () => {
+    const state = await loadStoredStateImmediate();
+    const next = typeof update === "function" ? update(state) : { ...state, ...update };
+    await saveStoredStateImmediate(next);
+    return next;
+  });
 }
 
 export async function saveArticle(article: ParsedArticle): Promise<StoredState> {
@@ -118,5 +136,6 @@ export async function clearLogs(): Promise<StoredState> {
 }
 
 export async function resetStoredStateForTests(): Promise<void> {
+  storageWriteQueue = Promise.resolve();
   memoryState = createDefaultState();
 }

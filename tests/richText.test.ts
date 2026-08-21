@@ -84,4 +84,26 @@ describe("rich text pipeline", () => {
     expect(result.verification.textMatched).toBe(true);
     expect(result.richTextPreserved).toBe(false);
   });
+
+  it("does not treat unchanged identical target content as a successful write", async () => {
+    const dom = new JSDOM(fixture("focussend-rich-editor.html"), { url: "https://main.focussend.com/editor" });
+    const editable = dom.window.document.querySelector<HTMLElement>(".fr-element.fr-view") as HTMLElement;
+    const payload = buildRichTextPayload(block, dom.window.document);
+    editable.innerHTML = payload.html;
+    const result = await writeRichTextToExactTarget(editable, payload, DEFAULT_FOCUSSEND_SELECTORS);
+    expect(result.verification.exactTarget).toBe(true);
+    expect(result.verification.textMatched).toBe(true);
+    expect(result.verification.contentChanged).toBe(false);
+    expect(result.richTextPreserved).toBe(false);
+  });
+
+  it("verifies only the supplied exact target instead of matching identical text elsewhere", () => {
+    const dom = new JSDOM("<div id='other'>目标文字</div><div id='target'>旧内容</div>", { url: "https://main.focussend.com/editor" });
+    const target = dom.window.document.querySelector<HTMLElement>("#target") as HTMLElement;
+    const payload = buildRichTextPayload({ id: "target", type: "paragraph", text: "目标文字", html: "<p>目标文字</p>", enabled: true }, dom.window.document);
+    const verification = verifyRichText(target, payload, { html: target.innerHTML, text: target.textContent ?? "" });
+    expect(verification.exactTarget).toBe(true);
+    expect(verification.textMatched).toBe(false);
+    expect(verification.contentChanged).toBe(false);
+  });
 });

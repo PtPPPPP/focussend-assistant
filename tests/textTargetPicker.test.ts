@@ -14,6 +14,15 @@ function giveLayout(): void {
 }
 
 describe("TextTargetPicker", () => {
+  it("does not intercept page clicks while inactive", () => {
+    document.body.innerHTML = "<button id='native'>原生按钮</button>";
+    const picker = createTextTargetPicker(document, () => undefined);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    document.querySelector("#native")?.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(false);
+    picker.destroy();
+  });
+
   it("returns the exact editable containing a clicked span", () => {
     document.body.innerHTML = "<section class='module'><div contenteditable='true'><span>First</span></div></section>";
     giveLayout();
@@ -59,13 +68,18 @@ describe("TextTargetPicker", () => {
   it("cancels cleanly and can be started again", () => {
     document.body.innerHTML = "<section class='module'>target</section>";
     const picker = createTextTargetPicker(document, () => undefined);
+    expect(picker.isObserverActive()).toBe(false);
     picker.start(config);
+    expect(picker.isObserverActive()).toBe(true);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(picker.isRunning()).toBe(false);
+    expect(picker.isObserverActive()).toBe(false);
     picker.start(config);
+    expect(picker.isObserverActive()).toBe(true);
     expect(picker.isRunning()).toBe(true);
     picker.stop();
     expect(picker.isRunning()).toBe(false);
+    expect(picker.isObserverActive()).toBe(false);
     picker.destroy();
   });
 

@@ -167,3 +167,12 @@ export function waitForMutation(root: Node, predicate: () => boolean, timeoutMs 
     observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
   });
 }
+
+export async function waitFor(predicate: () => boolean, timeoutMs = 2500, intervalMs = 100): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    if (predicate()) return true;
+    await new Promise<void>((resolve) => globalThis.setTimeout(resolve, intervalMs));
+  }
+  return predicate();
+}

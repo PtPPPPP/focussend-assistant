@@ -8,6 +8,8 @@ import { getChunk, getChunkState, selectChunk, setChunkPlacementState, syncLayou
 import type { ArticleBlock, ChunkPlacementStatus, ContentScriptPing, ExactWriteTargetInfo, ExactWriteTargetPickFailure, FrameInjectionDiagnostic, FrameRouteInspector, LayoutSession, ModuleChunk, ParsedArticle, RuntimeResponse, RuntimeEvent, SelectorPick, StoredState, TextPlacementResult } from "../shared/types";
 import type { AppError } from "../shared/errors";
 import { groupBlocksIntoModuleChunks, moduleChunkStats } from "../focussend/moduleChunker";
+import { isFocussendUrl, isQdChinaNewsDetailUrl } from "../shared/pageSupport";
+import { GenerationGate } from "../shared/generation";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character] ?? character);
@@ -23,14 +25,11 @@ function safeHttpUrl(value: string): string {
 }
 
 function isQdPage(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return /(?:^|\.)qd-china\.com$/i.test(parsed.hostname) && /^\/zh\/news\/detail\/[^/]+\/?$/i.test(parsed.pathname);
-  } catch { return false; }
+  return isQdChinaNewsDetailUrl(url);
 }
 
 function isFocussendPage(url: string): boolean {
-  try { return /(?:^|\.)focussend\.com$/i.test(new URL(url).hostname); } catch { return false; }
+  return isFocussendUrl(url);
 }
 
 type ChunkFilter = "all" | "unplaced" | "placed" | "text" | "image";
@@ -79,10 +78,15 @@ export class AssistantApp {
   private batchImageDownloadStatus: string | null = null;
   private textCopyStatus: string | null = null;
   private feedback: Feedback | null = null;
+  private mounted = false;
+  private readonly refreshGeneration = new GenerationGate();
+  private readonly tabOperationGeneration = new GenerationGate();
 
   constructor(root: HTMLElement) { this.root = root; }
 
   mount(): void {
+    if (this.mounted) return;
+    this.mounted = true;
     void this.refresh();
     chrome.runtime.onMessage.addListener((message: unknown) => {
       if (!message || typeof message !== "object") return;
@@ -106,12 +110,23 @@ export class AssistantApp {
   }
 
   private async refresh(invalidateTextTarget = false): Promise<void> {
+    const generation = this.refreshGeneration.next();
+    if (invalidateTextTarget) this.tabOperationGeneration.next();
     if (invalidateTextTarget) this.clearTextTarget(false);
-    this.state = await loadStoredState();
-    this.currentTab = await getActiveTab();
-    this.activeUrl = this.currentTab?.url ?? "";
-    this.health = await this.checkContentScriptHealth();
-    this.routeInspector = this.currentTab?.id ? await getFrameRouteInspector(this.currentTab.id) : null;
+    const state = await loadStoredState();
+    if (!this.refreshGeneration.isCurrent(generation)) return;
+    const currentTab = await getActiveTab();
+    if (!this.refreshGeneration.isCurrent(generation)) return;
+    const activeUrl = currentTab?.url ?? "";
+    const health = await this.checkContentScriptHealth(currentTab, activeUrl);
+    if (!this.refreshGeneration.isCurrent(generation)) return;
+    const routeInspector = currentTab?.id ? await getFrameRouteInspector(currentTab.id) : null;
+    if (!this.refreshGeneration.isCurrent(generation)) return;
+    this.state = state;
+    this.currentTab = currentTab;
+    this.activeUrl = activeUrl;
+    this.health = health;
+    this.routeInspector = routeInspector;
     this.render();
   }
 
@@ -228,12 +243,12 @@ export class AssistantApp {
     </div></details>`;
   }
 
-  private async checkContentScriptHealth(): Promise<ContentScriptHealth | null> {
-    if (!this.currentTab?.id) return null;
-    const expectedContext = isFocussendPage(this.activeUrl) ? "focussend" : isQdPage(this.activeUrl) ? "qd-china" : null;
+  private async checkContentScriptHealth(tab: chrome.tabs.Tab | null = this.currentTab, activeUrl = this.activeUrl): Promise<ContentScriptHealth | null> {
+    if (!tab?.id) return null;
+    const expectedContext = isFocussendPage(activeUrl) ? "focussend" : isQdPage(activeUrl) ? "qd-china" : null;
     if (!expectedContext) return null;
-    const response = await pingContentScript(this.currentTab.id);
-    const frames = expectedContext === "focussend" ? await getFrameInjectionDiagnostics(this.currentTab.id) : [];
+    const response = await pingContentScript(tab.id);
+    const frames = expectedContext === "focussend" ? await getFrameInjectionDiagnostics(tab.id) : [];
     return { expectedContext, connected: Boolean(response.ok && response.data?.context === expectedContext), ping: response.data, frames };
   }
 
@@ -241,13 +256,12 @@ export class AssistantApp {
     if (!this.health) return "";
     const context = this.health.expectedContext === "focussend" ? "Focussend" : "QD China";
     const status = this.health.connected ? "🟢 已连接" : "🔴 未连接";
-    const frameCandidates = this.health.ping?.frameCandidates ?? [];
-    const registered = this.health.frames.filter((frame) => frame.context === this.health?.expectedContext);
-    const knownUrls = new Set(registered.map((frame) => frame.url));
-    const frames = [
-      ...registered.map((frame) => ({ frameId: frame.frameId, url: frame.url, injected: "YES" })),
-      ...frameCandidates.filter((frame) => !knownUrls.has(frame.url)).map((frame) => ({ frameId: null, url: frame.url, injected: "NO" })),
-    ];
+    const frames = this.health.frames.map((frame) => ({
+      frameId: frame.frameId,
+      url: frame.url,
+      injected: frame.status,
+      ...(frame.reason ? { reason: frame.reason, certainty: frame.certainty } : {}),
+    }));
     const details = this.health.expectedContext === "focussend" ? `<pre class="output">${escapeHtml(JSON.stringify({ topPage: this.health.ping?.url ?? this.activeUrl, frames }, null, 2))}</pre>` : "";
     const help = this.health.connected ? "" : "<div class=\"error-box\">可能原因：<br>• 页面未刷新<br>• manifest URL 未匹配<br>• content script 未构建<br>• content script 注入失败</div>";
     return `<section class="card"><div class="section-title"><h2>当前页面：${context}</h2><span>${status}</span></div><p>Content Script ${status}</p>${help}${details}</section>`;
@@ -515,7 +529,7 @@ export class AssistantApp {
     }
     return {
       kind: report.failed.length ? "error" : report.warnings.length ? "warning" : "success",
-      message: lines.join("\\n"),
+      message: lines.join("\n"),
     };
   }
 
@@ -553,16 +567,25 @@ export class AssistantApp {
 
   private async collect(): Promise<void> {
     if (!this.currentTab?.id) return this.showError("没有找到当前标签页。");
-    const response = await sendToTab<ParsedArticle>(this.currentTab.id, { type: "COLLECT_ARTICLE" }, "qdChinaContent.js");
+    const operation = this.tabOperationGeneration.next();
+    const tabId = this.currentTab.id;
+    const pageUrl = this.activeUrl;
+    const response = await sendToTab<ParsedArticle>(tabId, { type: "COLLECT_ARTICLE" }, "qdChinaContent.js");
+    if (!await this.isCurrentTabIdentity(tabId, pageUrl, operation)) return;
     if (!response.ok || !response.data) return this.showError(this.responseError(response.error, "文章采集失败。"));
     await saveArticle(response.data);
+    if (!this.tabOperationGeneration.isCurrent(operation)) return;
     await logger.info(`已采集文章：${response.data.title}，${response.data.blocks.length} 个内容块。`);
     await this.refresh();
   }
 
   private async debugArticle(): Promise<void> {
     if (!this.currentTab?.id) return this.showError("没有找到当前标签页。");
-    const response = await sendToTab(this.currentTab.id, { type: "DEBUG_ARTICLE_REGION" }, "qdChinaContent.js");
+    const operation = this.tabOperationGeneration.next();
+    const tabId = this.currentTab.id;
+    const pageUrl = this.activeUrl;
+    const response = await sendToTab(tabId, { type: "DEBUG_ARTICLE_REGION" }, "qdChinaContent.js");
+    if (!await this.isCurrentTabIdentity(tabId, pageUrl, operation)) return;
     const output = this.root.querySelector<HTMLElement>("#article-diagnostics");
     if (!output) return;
     output.hidden = false;
@@ -571,9 +594,19 @@ export class AssistantApp {
 
   private async diagnose(): Promise<void> {
     if (!this.currentTab?.id) return this.showError("没有找到当前标签页。");
+    const operation = this.tabOperationGeneration.next();
+    const tabId = this.currentTab.id;
+    const pageUrl = this.activeUrl;
     if (!await this.ensureFocussendConnection()) return;
-    const response = await sendToTab(this.currentTab.id, { type: "DIAGNOSE_EDITOR" }, "focussendContent.js");
+    const response = await sendToTab(tabId, { type: "DIAGNOSE_EDITOR" }, "focussendContent.js");
+    if (!await this.isCurrentTabIdentity(tabId, pageUrl, operation)) return;
     this.showOutput(response);
+  }
+
+  private async isCurrentTabIdentity(tabId: number, pageUrl: string, operation: number): Promise<boolean> {
+    if (!this.tabOperationGeneration.isCurrent(operation)) return false;
+    const tab = await getActiveTab();
+    return this.tabOperationGeneration.isCurrent(operation) && tab?.id === tabId && (tab.url ?? "") === pageUrl;
   }
 
   private async ensureFocussendConnection(): Promise<boolean> {
@@ -599,8 +632,12 @@ export class AssistantApp {
 
   private async runLiveProbe(): Promise<void> {
     if (!this.currentTab?.id) return this.showError("没有找到当前标签页。");
+    const operation = this.tabOperationGeneration.next();
+    const tabId = this.currentTab.id;
+    const pageUrl = this.activeUrl;
     if (!await this.ensureFocussendConnection()) return;
-    this.showOutput(await sendToTab(this.currentTab.id, { type: "RUN_FOCUSSEND_LIVE_PROBE" }, "focussendContent.js"));
+    const response = await sendToTab(tabId, { type: "RUN_FOCUSSEND_LIVE_PROBE" }, "focussendContent.js");
+    if (await this.isCurrentTabIdentity(tabId, pageUrl, operation)) this.showOutput(response);
   }
 
   private async startSmokeTest(): Promise<void> {
@@ -613,14 +650,20 @@ export class AssistantApp {
 
   private async diagnoseFormatPipeline(): Promise<void> {
     if (!this.currentTab?.id) return this.showError("没有找到当前标签页。");
-    const response = await sendToTab(this.currentTab.id, { type: "DIAGNOSE_FORMAT_PIPELINE" }, "focussendContent.js");
-    this.showOutput(response);
+    const operation = this.tabOperationGeneration.next();
+    const tabId = this.currentTab.id;
+    const pageUrl = this.activeUrl;
+    const response = await sendToTab(tabId, { type: "DIAGNOSE_FORMAT_PIPELINE" }, "focussendContent.js");
+    if (await this.isCurrentTabIdentity(tabId, pageUrl, operation)) this.showOutput(response);
   }
 
   private async testModules(): Promise<void> {
     if (!this.currentTab?.id) return this.showError("没有找到当前标签页。");
-    const response = await sendToTab(this.currentTab.id, { type: "DIAGNOSE_MODULES" }, "focussendContent.js");
-    this.showOutput(response);
+    const operation = this.tabOperationGeneration.next();
+    const tabId = this.currentTab.id;
+    const pageUrl = this.activeUrl;
+    const response = await sendToTab(tabId, { type: "DIAGNOSE_MODULES" }, "focussendContent.js");
+    if (await this.isCurrentTabIdentity(tabId, pageUrl, operation)) this.showOutput(response);
   }
 
   private async startPicker(): Promise<void> {
@@ -742,6 +785,9 @@ export class AssistantApp {
 
   private async writeSelectedChunk(target: ExactWriteTargetInfo, chunkId: string): Promise<void> {
     if (!this.currentTab?.id || !this.state.article) return;
+    const operation = this.tabOperationGeneration.next();
+    const tabId = this.currentTab.id;
+    const pageUrl = this.activeUrl;
     const session = this.sessionFor(this.state.article);
     const chunk = getChunk(session, chunkId);
     if (!chunk || chunk.type === "image") return;
@@ -760,13 +806,14 @@ export class AssistantApp {
       targetId: target.targetId,
       chunkId,
     });
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 900));
+    const current = await this.isCurrentTabIdentity(tabId, pageUrl, operation);
     const pickerSessionId = this.pickerSessionId ?? "";
     this.textTarget = null;
     this.pendingTextTarget = null;
     this.targetLocked = false;
-    await setTextTargetPicker(this.currentTab.id, "clear", this.pickerSessionId ?? undefined);
+    await setTextTargetPicker(tabId, "clear", this.pickerSessionId ?? undefined);
     this.pickerSessionId = null;
+    if (!current) return;
     if (!response.ok) {
       const error = this.responseError(response.error, "文字写入失败，请重新选择位置。");
       this.state.layoutSession = setChunkPlacementState(session, chunkId, "error", { lastError: error });
@@ -832,10 +879,15 @@ export class AssistantApp {
   private logsAsText(): string { return this.state.logs.map((entry) => `[${entry.createdAt}] ${entry.level} ${entry.message}`).join("\n"); }
   private async clearLogs(): Promise<void> { this.state = await clearLogs(); this.render(); }
   private async handleFrameRouteLog(message: string): Promise<void> {
+    const tabId = this.currentTab?.id;
+    const pageUrl = this.activeUrl;
     await logger.debug(message);
-    this.state = await loadStoredState();
-    if (!this.currentTab?.id) return;
-    this.routeInspector = await getFrameRouteInspector(this.currentTab.id);
+    const state = await loadStoredState();
+    if (tabId === undefined) return;
+    const currentTab = await getActiveTab();
+    if (currentTab?.id !== tabId || (currentTab.url ?? "") !== pageUrl) return;
+    this.state = state;
+    this.routeInspector = await getFrameRouteInspector(tabId);
     this.render();
   }
   private showError(message: string): void { void logger.error(message); window.alert(message); }

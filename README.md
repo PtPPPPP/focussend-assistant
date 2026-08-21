@@ -185,7 +185,7 @@ ParsedArticle
 
 `ArticleImageDownloadPlan` 是图片标题目录、文件名、相对路径和图片顺序的唯一来源。`managedArticleDownloads` 只记录扩展自己成功创建的下载任务，用于下一次下载同一文章时做可解释的旧文件清理。
 
-持久化到 `chrome.storage.local` 的内容包括：
+持久化到浏览器扩展存储的内容包括：
 
 - 当前采集文章
 - ModuleChunk 排版状态
@@ -194,13 +194,13 @@ ParsedArticle
 - 操作日志
 - 扩展管理的图片下载记录
 
-当前仍只保存在 Background Service Worker 内存中的内容包括：
+当前主要保存在 Background Service Worker 内存中、同时可以通过主动探针重建的内容包括：
 
 - frame 注入记录
-- picker session
-- 选中目标到 frame 的临时路由
+- frame 诊断缓存
+- 选中目标到 frame 的快速路由缓存
 
-这意味着 MV3 service worker 挂起后，已经选择的 Focussend 临时目标可能失效，需要重新选择。该问题属于后续 Phase B，不在当前 Phase A 处理。
+已经选中的目标路由会保存轻量元数据，并在 service worker 重启后通过 exact-frame PING 尝试恢复。路由有 15 分钟有效期；如果页面或 iframe 已经导航、销毁或替换，扩展会清理旧路由并要求重新选择。正在进行中的 picker session 不会被强行恢复。
 
 ## 当前明确不包含的功能
 

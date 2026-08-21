@@ -151,6 +151,8 @@ export interface EditorContext {
 }
 
 export interface RichTextVerificationResult {
+  exactTarget: boolean;
+  contentChanged: boolean;
   textMatched: boolean;
   boldMatched: boolean;
   colorMatched: boolean;
@@ -208,6 +210,7 @@ export interface ActiveTargetRoute {
   frameId: number;
   frameUrl: string;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface FrameRouteInspector {
@@ -409,9 +412,13 @@ export interface ContentScriptPing {
 }
 
 export interface FrameInjectionDiagnostic {
-  frameId: number;
-  context: "qd-china" | "focussend";
+  frameId: number | null;
+  context?: "qd-china" | "focussend";
   url: string;
   isTopFrame: boolean;
   injectedAt: string;
+  status: "YES" | "NO";
+  reason?: "No receiver" | "Frame disappeared" | "Unsupported URL" | "Permission mismatch" | "About blank / inherited origin" | "Content script error / unknown";
+  certainty?: "known" | "likely" | "unknown";
+  source?: "hello" | "probe";
 }

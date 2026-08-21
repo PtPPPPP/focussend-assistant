@@ -99,7 +99,21 @@ The selected DOM element remains owned by the content-script frame. The side pan
 targetId → tabId + frameId + frame URL
 ```
 
-The mapping is held in service-worker memory. If MV3 suspends the service worker, a selected temporary route can be lost and the user must select the target again. Persistent route recovery is a Phase B item.
+The selected route metadata is also persisted by `src/background/routePersistence.ts` in `chrome.storage.session` when available, with `chrome.storage.local` as a compatibility fallback. Only lightweight metadata is persisted:
+
+```text
+targetId
+pickerSessionId
+tabId
+frameId
+frameUrl
+createdAt
+updatedAt
+```
+
+Routes expire after 15 minutes. A route restored after service-worker restart is not trusted immediately: the Background sends an exact-frame `PING`, checks that the response is a Focussend Content Script, and compares the frame origin when the stored URL is not `about:`. Failed recovery removes the stale route and returns a route-specific error.
+
+The active picker session remains ephemeral. If the service worker restarts while the user is still picking, the content script eventually stops the picker on timeout or page hide; the user can start a new picker session. DOM elements and event listeners are never persisted.
 
 ## Image download plan
 
@@ -156,6 +170,54 @@ managedArticleDownloads
 
 Each record contains the stable article key, sanitized folder name, relative filenames, Chrome download IDs when available, and the update time.
 
+Main application writes are serialized by the storage module. This prevents concurrent log, article, or layout updates from replacing one another with an older read-modify-write result.
+
+## Frame diagnostics
+
+`GET_FRAME_DIAGNOSTICS` performs a current probe instead of returning only historical `CONTENT_SCRIPT_HELLO` records:
+
+```text
+chrome.scripting.executeScript(allFrames)
+  → enumerate currently reachable frame IDs and URLs
+  → exact-frame PING
+  → status YES/NO and reason category
+```
+
+Historical hello records remain observational cache data. A new probe replaces the per-tab cache, so removed or navigated frames do not remain indefinitely as `Injected: YES`.
+
+Possible no-injection reason categories are deliberately conservative:
+
+```text
+No receiver
+Frame disappeared
+Unsupported URL
+Permission mismatch
+About blank / inherited origin
+Content script error / unknown
+```
+
+The extension does not add `webNavigation` permission for this probe; it uses the existing `scripting` permission and exact frame messages.
+
+## Content-script initialization and picker lifecycle
+
+Both production content scripts claim a `Symbol.for` initialization slot. A fallback `executeScript` therefore cannot register a second message listener or create a second Focussend target session in the same frame.
+
+The fallback injection path is guarded per tab and script:
+
+```text
+PING
+  → only if still unavailable, executeScript once
+  → poll PING until initialization or timeout
+```
+
+The text target picker starts its MutationObserver only while the picker is running. It disconnects the observer and capture listeners on stop, cancel, timeout, page hide, or destroy.
+
+## Writer verification and async freshness
+
+Froala write verification is scoped to the exact target element. It records the target HTML/text before writing, requires the target content to change, polls for the expected content for up to 2.5 seconds, and performs a short stabilization check afterward. A matching string elsewhere on the page cannot satisfy the target verification.
+
+Side Panel refreshes and tab operations use generation guards. An older scan, diagnostic response, or write response cannot overwrite the state for a newer tab or URL.
+
 ## Security boundaries
 
 - QD and Focussend content scripts are separate bundles.
@@ -168,13 +230,10 @@ Each record contains the stable article key, sanitized folder name, relative fil
 
 The following are intentionally not changed in Phase A:
 
-- service-worker route persistence;
-- frame record lifecycle and stale-frame cleanup;
-- reasons for a frame not being injected;
-- async operation versioning;
-- fixed Froala verification timing;
-- dynamic content-script duplicate-injection protection;
-- permanent MutationObserver optimization;
+- deeper service-worker route recovery behavior under browser-specific suspension;
+- frame lifecycle details that only a real browser can expose;
+- async cancellation for every low-priority diagnostic action;
+- deeper Froala persistence semantics inside undocumented Focussend internals;
 - old `ArticleTextModule` and unused CSS cleanup;
 - complete `App.ts` decomposition;
 - diagnostic UI productization.

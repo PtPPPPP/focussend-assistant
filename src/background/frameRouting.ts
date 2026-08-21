@@ -1,5 +1,6 @@
 import { createAppError } from "../shared/errors";
 import type { ActiveTargetRoute, ContentScriptPing, FrameRouteInspector, RuntimeMessage, RuntimeResponse } from "../shared/types";
+import { TARGET_ROUTE_TTL_MS } from "./routePersistence";
 
 interface PickerSession {
   id: string;
@@ -34,13 +35,15 @@ export class FrameRouteRegistry {
   selectTarget(input: { pickerSessionId: string; targetId: string; tabId: number; senderFrameId: number; senderUrl: string }): TargetSelectionResult {
     const session = this.pickerSessions.get(input.tabId);
     if (!session || session.id !== input.pickerSessionId || session.status !== "active") return { ok: false, reason: "STALE_PICKER_SESSION" };
+    const now = new Date().toISOString();
     const route: ActiveTargetRoute = {
       targetId: input.targetId,
       pickerSessionId: input.pickerSessionId,
       tabId: input.tabId,
       frameId: input.senderFrameId,
       frameUrl: input.senderUrl,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+      updatedAt: now,
     };
     session.status = "selected";
     session.winner = route;
@@ -59,8 +62,30 @@ export class FrameRouteRegistry {
     return this.routes.get(targetId) ?? null;
   }
 
+  restoreRoute(route: ActiveTargetRoute, now = Date.now(), ttlMs = TARGET_ROUTE_TTL_MS): boolean {
+    const updatedAt = Date.parse(route.updatedAt);
+    if (!Number.isFinite(updatedAt) || now - updatedAt > ttlMs) return false;
+    this.routes.set(route.targetId, route);
+    this.inspectors.set(route.tabId, {
+      pickerSessionId: route.pickerSessionId,
+      targetId: route.targetId,
+      selectedFrom: { tabId: route.tabId, frameId: route.frameId, url: route.frameUrl },
+      writeRoutedTo: null,
+      result: "PENDING",
+    });
+    return true;
+  }
+
+  touchRoute(targetId: string): ActiveTargetRoute | null {
+    const route = this.routes.get(targetId);
+    if (!route) return null;
+    const updated = { ...route, updatedAt: new Date().toISOString() };
+    this.routes.set(targetId, updated);
+    return updated;
+  }
+
   beginWrite(targetId: string): ActiveTargetRoute | null {
-    const route = this.getRoute(targetId);
+    const route = this.touchRoute(targetId);
     if (!route) return null;
     const inspector = this.inspectors.get(route.tabId);
     if (inspector) {
@@ -128,9 +153,15 @@ export function sendToTargetRoute<T>(send: ExactFrameSender, route: ActiveTarget
 export async function assertTargetRouteConnected(send: ExactFrameSender, route: ActiveTargetRoute): Promise<void> {
   try {
     const ping = await sendToTargetRoute<RuntimeResponse<ContentScriptPing>>(send, route, { type: "PING" });
-    if (ping?.ok && ping.data?.context === "focussend") return;
-  } catch {
-    // Normalize browser receiver errors to the route-layer connection error below.
+    if (!ping?.ok || ping.data?.context !== "focussend") throw createAppError("ROUTE_RECOVERY_FAILED", "目标 frame 返回的不是 Focussend 内容脚本。", "context mismatch");
+    if (!route.frameUrl.startsWith("about:") && route.frameUrl) {
+      const expected = new URL(route.frameUrl).origin;
+      const actual = new URL(ping.data.url).origin;
+      if (expected !== actual) throw createAppError("ROUTE_RECOVERY_FAILED", "目标 frame 已导航到其他页面，请重新选择位置。", `origin mismatch: ${expected} !== ${actual}`);
+    }
+    return;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error) throw error;
+    throw createAppError("FRAME_GONE", "目标 frame 已不存在或没有响应，请重新选择位置。", error instanceof Error ? error.message : String(error));
   }
-  throw createAppError("FOCUSSEND_FRAME_DISCONNECTED", "Focussend 页面连接已失效，请刷新页面后重新选择位置。");
 }

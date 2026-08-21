@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLayoutSession, setChunkPlacementState } from "../src/focussend/layoutSession";
-import { loadStoredState, resetStoredStateForTests, saveArticle, saveStoredState } from "../src/shared/storage";
+import { appendLogs, loadStoredState, resetStoredStateForTests, saveArticle, saveStoredState } from "../src/shared/storage";
 import type { ParsedArticle } from "../src/shared/types";
 
 const STORAGE_KEY = "focussend-assistant-state";
@@ -69,5 +69,15 @@ describe("LayoutSession storage", () => {
     expect(restored.layoutSession?.chunkStates["image-chunk-2"]?.status).toBe("skipped");
     expect(JSON.stringify(restored)).not.toContain("currentBlockIndex");
     expect(storage[STORAGE_KEY]).toMatchObject({ schemaVersion: 3 });
+  });
+
+  it("serializes concurrent state updates instead of losing the earlier log", async () => {
+    await resetStoredStateForTests();
+    await Promise.all([
+      appendLogs([{ id: "log-a", level: "INFO", message: "A", createdAt: new Date().toISOString() }]),
+      appendLogs([{ id: "log-b", level: "INFO", message: "B", createdAt: new Date().toISOString() }]),
+    ]);
+    const restored = await loadStoredState();
+    expect(restored.logs.map((entry) => entry.id)).toEqual(["log-a", "log-b"]);
   });
 });

@@ -41,7 +41,7 @@ describe("Background frame routing", () => {
     const selected = select(registry, "picker-a", "target-a", 8);
     if (!selected.ok) throw new Error("selection failed");
     const send = vi.fn().mockRejectedValue(new Error("Receiving end does not exist"));
-    await expect(assertTargetRouteConnected(send, selected.route)).rejects.toMatchObject({ code: "FOCUSSEND_FRAME_DISCONNECTED" });
+    await expect(assertTargetRouteConnected(send, selected.route)).rejects.toMatchObject({ code: "FRAME_GONE" });
     expect(send).toHaveBeenCalledWith(10, { type: "PING" }, { frameId: 8 });
   });
 
@@ -90,5 +90,36 @@ describe("Background frame routing", () => {
       registry.finishRoute(item.target, "PASS");
       expect(registry.getRoute(item.target)).toBeNull();
     }
+  });
+
+  it("restores a lightweight route after the in-memory registry is recreated", async () => {
+    const original = new FrameRouteRegistry();
+    original.startPicker(10, "picker-recover");
+    const selected = select(original, "picker-recover", "target-recover", 6);
+    if (!selected.ok) throw new Error("selection failed");
+
+    const restarted = new FrameRouteRegistry();
+    expect(restarted.restoreRoute(selected.route)).toBe(true);
+    const send = vi.fn().mockResolvedValue({ ok: true, data: { context: "focussend", url: selected.route.frameUrl, isTopFrame: false } });
+    await assertTargetRouteConnected(send, restarted.getRoute("target-recover")!);
+    expect(restarted.beginWrite("target-recover")?.frameId).toBe(6);
+  });
+
+  it("rejects an expired persisted route", () => {
+    const registry = new FrameRouteRegistry();
+    registry.startPicker(10, "picker-expired");
+    const selected = select(registry, "picker-expired", "target-expired", 6);
+    if (!selected.ok) throw new Error("selection failed");
+    const expired = { ...selected.route, updatedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString() };
+    expect(new FrameRouteRegistry().restoreRoute(expired)).toBe(false);
+  });
+
+  it("reports route recovery failure when the frame navigated to another origin", async () => {
+    const registry = new FrameRouteRegistry();
+    registry.startPicker(10, "picker-origin");
+    const selected = select(registry, "picker-origin", "target-origin", 6);
+    if (!selected.ok) throw new Error("selection failed");
+    const send = vi.fn().mockResolvedValue({ ok: true, data: { context: "focussend", url: "https://other.example/editor", isTopFrame: false } });
+    await expect(assertTargetRouteConnected(send, selected.route)).rejects.toMatchObject({ code: "ROUTE_RECOVERY_FAILED" });
   });
 });

@@ -6,8 +6,13 @@ import { verifyRichText, writeRichTextToExactTarget } from "../focussend/moduleW
 import { changedEditorIndexes, snapshotFroalaEditors, type FroalaEditorSnapshot } from "../focussend/froalaEditorState";
 import { collectLivePageProbe } from "../focussend/livePageProbe";
 import { groupBlocksIntoModuleChunks } from "../focussend/moduleChunker";
+import { waitFor } from "../utils/dom";
+import { claimInitializationSlot } from "./initializationGuard";
 import type { ArticleBlock, ContentScriptPing, ExactWriteTargetInfo, ExactWriteTargetPickFailure, ModuleChunk, RuntimeMessage, RuntimeResponse, TextPlacementResult } from "../shared/types";
 
+const initialized = claimInitializationSlot(globalThis as unknown as Record<PropertyKey, unknown>, "qd-focussend-content-v1");
+
+if (initialized) {
 let activeWriteSession: { articleId: string; chunkId: string; targetId: string } | null = null;
 type DiagnosticsModule = typeof import("../focussend/diagnostics/editorDiagnostics");
 let diagnosticsModule: DiagnosticsModule | null = null;
@@ -108,24 +113,37 @@ async function writeAndObserve(targetId: string, payloadBlock: ArticleBlock, sel
     throw toAppError(error, "Froala 写入失败。", "FROALA_WRITE_FAILED");
   }
   const immediateHtml = resolved.element.innerHTML;
-  await wait(300);
+  let settledTarget: HTMLElement | null = null;
+  const settled = await waitFor(() => {
+    const current = targetSession.resolve(targetId);
+    if (!current.ok) return false;
+    const snapshot = findSnapshot(snapshotFroalaEditors(document), current.element);
+    if (!snapshot || !verifyRichText(current.element, payload).textMatched) return false;
+    settledTarget = current.element;
+    return true;
+  }, 2500, 100);
+  if (!settled || !settledTarget) throw createAppError("WRITE_ROLLED_BACK", "写入内容没有在等待时间内出现在目标编辑器中。", "target did not satisfy verification within 2500ms");
   const at300 = targetSession.resolve(targetId);
   if (!at300.ok) throw createAppError("FROALA_NOT_FOUND", "Froala 编辑器在写入后被页面替换，无法继续验证。", at300.message);
   const after300 = snapshotFroalaEditors(document);
   const target300 = findSnapshot(after300, at300.element);
-  if (!target300) throw createAppError("FROALA_NOT_FOUND", "写入后未找到目标 Froala 编辑器。", "T300 target missing");
-  await wait(700);
+  if (!target300) throw createAppError("FROALA_NOT_FOUND", "写入后未找到目标 Froala 编辑器。", "settled target missing");
+  await wait(250);
   const at1000 = targetSession.resolve(targetId);
-  if (!at1000.ok) throw createAppError("FROALA_NOT_FOUND", "Froala 编辑器在 1 秒内被页面替换，无法继续验证。", at1000.message);
+  if (!at1000.ok) throw createAppError("FROALA_NOT_FOUND", "Froala 编辑器在稳定确认期间被页面替换，无法继续验证。", at1000.message);
   const after1000 = snapshotFroalaEditors(document);
   const target1000 = findSnapshot(after1000, at1000.element);
-  if (!target1000) throw createAppError("FROALA_NOT_FOUND", "1 秒后未找到目标 Froala 编辑器。", "T1000 target missing");
+  if (!target1000) throw createAppError("FROALA_NOT_FOUND", "稳定确认后未找到目标 Froala 编辑器。", "stabilized target missing");
   const otherIndexes = [...new Set([
     ...changedEditorIndexes(before, after300, targetBefore.element, target300.element),
     ...changedEditorIndexes(before, after1000, targetBefore.element, target1000.element),
   ])];
-  const plainText = verifyRichText(at1000.element, payload).textMatched;
-  const persist1s = plainText;
+  const finalVerification = verifyRichText(at1000.element, payload);
+  const targetChanged = targetBefore.hash !== target1000.hash || targetBefore.text !== target1000.text;
+  const stableVerification = { ...finalVerification, exactTarget: true, contentChanged: result.verification.contentChanged && targetChanged };
+  result = { ...result, verification: stableVerification, richTextPreserved: result.verification.contentChanged && finalVerification.textMatched && finalVerification.boldMatched && finalVerification.colorMatched && finalVerification.italicMatched && finalVerification.underlineMatched && finalVerification.linkMatched };
+  const plainText = finalVerification.textMatched;
+  const persist1s = result.verification.contentChanged && plainText;
   if (otherIndexes.length > 0) throw createAppError("WRITE_TARGET_MISMATCH", "检测到其他 Froala 编辑器也发生了变化，已拒绝本次写入。", `changed editors: ${otherIndexes.join(",")}`);
   if (!persist1s) throw createAppError("WRITE_ROLLED_BACK", "写入内容在 1 秒内被页面恢复，不能判定为成功。", "T0/T300/T1000 target content mismatch");
   return {
@@ -287,4 +305,5 @@ async function handleMessage(message: RuntimeMessage, sendResponse: (response: R
   } catch (error) {
     sendResponse({ ok: false, error: toAppError(error, "页面操作失败，请稍后重试。") });
   }
+}
 }

@@ -1,7 +1,9 @@
 import { assertTargetRouteConnected, FrameRouteRegistry, sendToTargetRoute, type ExactFrameSender } from "./frameRouting";
+import { loadPersistedTargetRoutes, mutatePersistedTargetRoutes, TARGET_ROUTE_TTL_MS } from "./routePersistence";
 import { downloadManagedArticleImages } from "./imageDownloader";
 import { createAppError, toAppError } from "../shared/errors";
 import { loadManagedArticleDownloads, saveManagedArticleDownloads } from "../shared/managedDownloads";
+import { isFocussendUrl, isSupportedExtensionPage } from "../shared/pageSupport";
 import type { FrameInjectionDiagnostic, RuntimeMessage, RuntimeResponse } from "../shared/types";
 
 type PickerCommand = "start" | "stop" | "clear";
@@ -30,12 +32,7 @@ const exactFrameSender: ExactFrameSender = async <T>(tabId: number, message: Run
 };
 
 function supportedPage(url?: string): boolean {
-  try {
-    const hostname = new URL(url ?? "").hostname;
-    return /(?:^|\.)qd-china\.com$/i.test(hostname) || /(?:^|\.)focussend\.com$/i.test(hostname);
-  } catch {
-    return false;
-  }
+  return isSupportedExtensionPage(url);
 }
 
 async function updateSidePanel(tab: chrome.tabs.Tab): Promise<void> {
@@ -52,6 +49,115 @@ function routeLog(message: string): void {
   void chrome.runtime.sendMessage({ type: "FRAME_ROUTE_LOG", message }).catch(() => undefined);
 }
 
+async function persistTargetRoute(route: import("../shared/types").ActiveTargetRoute): Promise<void> {
+  await mutatePersistedTargetRoutes((routes) => [...routes.filter((item) => item.targetId !== route.targetId), route]);
+}
+
+async function removePersistedTargetRoute(targetId: string): Promise<void> {
+  await mutatePersistedTargetRoutes((routes) => routes.filter((route) => route.targetId !== targetId));
+}
+
+async function safeRemovePersistedTargetRoute(targetId: string): Promise<void> {
+  try {
+    await removePersistedTargetRoute(targetId);
+  } catch (error) {
+    routeLog("[ROUTE_REMOVE_WARNING] " + (error instanceof Error ? error.message : String(error)));
+  }
+}
+
+async function clearPersistedRoutesForTab(tabId: number): Promise<void> {
+  await mutatePersistedTargetRoutes((routes) => routes.filter((route) => route.tabId !== tabId));
+}
+
+async function restoreTargetRoute(targetId: string): Promise<import("../shared/types").ActiveTargetRoute | null> {
+  const routes = await loadPersistedTargetRoutes();
+  const route = routes.find((item) => item.targetId === targetId) ?? null;
+  if (!route || !routeRegistry.restoreRoute(route, Date.now(), TARGET_ROUTE_TTL_MS)) {
+    if (route) await removePersistedTargetRoute(targetId);
+    return null;
+  }
+  return route;
+}
+
+function diagnosticReasonForUrl(url: string): { reason: import("../shared/types").FrameInjectionDiagnostic["reason"]; certainty: import("../shared/types").FrameInjectionDiagnostic["certainty"] } {
+  if (url.startsWith("about:")) return { reason: "About blank / inherited origin", certainty: "likely" };
+  if (!isFocussendUrl(url)) return { reason: "Unsupported URL", certainty: "known" };
+  return { reason: "Content script error / unknown", certainty: "unknown" };
+}
+
+function diagnosticReasonForError(error: unknown): { reason: import("../shared/types").FrameInjectionDiagnostic["reason"]; certainty: import("../shared/types").FrameInjectionDiagnostic["certainty"] } {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/permission|cannot access|host permission/i.test(message)) return { reason: "Permission mismatch", certainty: "likely" };
+  if (/frame.*(gone|removed|not found)|no frame/i.test(message)) return { reason: "Frame disappeared", certainty: "likely" };
+  if (/receiving end|message port/i.test(message)) return { reason: "No receiver", certainty: "known" };
+  return { reason: "Content script error / unknown", certainty: "unknown" };
+}
+
+async function probeFrameDiagnostics(tabId: number): Promise<FrameInjectionDiagnostic[]> {
+  const injectedAt = new Date().toISOString();
+  let topPing: RuntimeResponse<import("../shared/types").ContentScriptPing> | null = null;
+  try {
+    topPing = await chrome.tabs.sendMessage(tabId, { type: "PING" }, { frameId: 0 }) as RuntimeResponse<import("../shared/types").ContentScriptPing>;
+  } catch {
+    topPing = null;
+  }
+
+  type FrameProbe = { url: string; isTopFrame: boolean };
+  let probes: Array<{ frameId: number; result?: FrameProbe }> = [];
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: (): FrameProbe => ({ url: location.href, isTopFrame: window.top === window }),
+    });
+    probes = results.map((result) => ({ frameId: result.frameId, result: result.result as FrameProbe | undefined }));
+  } catch (error) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const url = tab?.url ?? topPing?.data?.url ?? "";
+    const reason = diagnosticReasonForError(error);
+    const fallback: FrameInjectionDiagnostic = { frameId: 0, url, isTopFrame: true, injectedAt, status: "NO", reason: reason.reason ?? "Content script error / unknown", certainty: reason.certainty ?? "unknown", source: "probe" };
+    const candidates = (topPing?.data?.frameCandidates ?? []).map((candidate) => {
+      const candidateReason = diagnosticReasonForUrl(candidate.url);
+      return { frameId: null, url: candidate.url, isTopFrame: false, injectedAt, status: "NO" as const, reason: candidateReason.reason, certainty: candidateReason.certainty, source: "probe" as const };
+    });
+    const fallbackRecords = [fallback, ...candidates];
+    frameRecords.set(tabId, new Map(fallbackRecords.map((record, index) => [record.frameId ?? -index - 1, record])));
+    routeLog("[FRAME_PROBE_ERROR] " + (error instanceof Error ? error.message : String(error)));
+    return fallbackRecords;
+  }
+
+  const records: FrameInjectionDiagnostic[] = [];
+  for (const probe of probes) {
+    const url = probe.result?.url ?? "";
+    const isTopFrame = Boolean(probe.result?.isTopFrame || probe.frameId === 0);
+    try {
+      const response = await chrome.tabs.sendMessage(tabId, { type: "PING" }, { frameId: probe.frameId }) as RuntimeResponse<import("../shared/types").ContentScriptPing> | undefined;
+      if (response?.ok && response.data?.context === "focussend") {
+        records.push({ frameId: probe.frameId, context: "focussend", url: response.data.url || url, isTopFrame: response.data.isTopFrame, injectedAt, status: "YES", source: "probe" });
+      } else {
+        records.push({ frameId: probe.frameId, url, isTopFrame, injectedAt, status: "NO", reason: "Content script error / unknown", certainty: "known", source: "probe" });
+      }
+    } catch (error) {
+      const reason = diagnosticReasonForError(error);
+      records.push({ frameId: probe.frameId, url, isTopFrame, injectedAt, status: "NO", reason: reason.reason, certainty: reason.certainty, source: "probe" });
+    }
+  }
+
+  const candidateUrls = topPing?.data?.frameCandidates ?? [];
+  const knownUrlCounts = new Map<string, number>();
+  for (const record of records) knownUrlCounts.set(record.url, (knownUrlCounts.get(record.url) ?? 0) + 1);
+  for (const candidate of candidateUrls) {
+    const count = knownUrlCounts.get(candidate.url) ?? 0;
+    if (count > 0) {
+      knownUrlCounts.set(candidate.url, count - 1);
+      continue;
+    }
+    const reason = diagnosticReasonForUrl(candidate.url);
+    records.push({ frameId: null, url: candidate.url, isTopFrame: false, injectedAt, status: "NO", reason: reason.reason, certainty: reason.certainty, source: "probe" });
+  }
+  frameRecords.set(tabId, new Map(records.map((record, index) => [record.frameId ?? -index - 1, record])));
+  return records;
+}
+
 async function broadcastPickerCommand(tabId: number, command: PickerCommand, pickerSessionId: string): Promise<void> {
   const message: RuntimeMessage = command === "start"
     ? { type: "START_TEXT_TARGET_PICKER", pickerSessionId }
@@ -64,6 +170,7 @@ async function broadcastPickerCommand(tabId: number, command: PickerCommand, pic
 async function controlTextTargetPicker(tabId: number, command: PickerCommand, pickerSessionId?: string): Promise<void> {
   if (command === "start") {
     if (!pickerSessionId) throw new Error("pickerSessionId is required");
+    await clearPersistedRoutesForTab(tabId);
     routeRegistry.startPicker(tabId, pickerSessionId);
     routeLog(`=== Focussend Module Assistant ===\nBuild: ${BUILD_ID}\nSchema: ${STORAGE_SCHEMA}\nSession: ${pickerSessionId}`);
     routeLog(`[PICKER_START] session=${pickerSessionId} tab=${tabId}`);
@@ -72,9 +179,10 @@ async function controlTextTargetPicker(tabId: number, command: PickerCommand, pi
   }
   const activeSessionId = routeRegistry.getPickerSessionId(tabId);
   const sessionId = pickerSessionId ?? activeSessionId;
-  if (!sessionId || pickerSessionId && activeSessionId !== pickerSessionId) return;
+  if (!sessionId || activeSessionId && pickerSessionId && activeSessionId !== pickerSessionId) return;
   await broadcastPickerCommand(tabId, command, sessionId);
   routeRegistry.cancelPicker(tabId, sessionId);
+  await clearPersistedRoutesForTab(tabId);
   routeLog(`[PICKER_${command.toUpperCase()}] session=${sessionId} tab=${tabId}`);
 }
 
@@ -89,8 +197,28 @@ async function clearFrameLocalTarget(targetId: string): Promise<void> {
 }
 
 async function routeTargetCommand<T>(targetId: string, command: RuntimeMessage): Promise<RuntimeResponse<T>> {
-  const route = routeRegistry.beginWrite(targetId);
+  let route: import("../shared/types").ActiveTargetRoute | null;
+  try {
+    route = routeRegistry.getRoute(targetId);
+    if (route) {
+      const updatedAt = Date.parse(route.updatedAt);
+      if (!Number.isFinite(updatedAt) || Date.now() - updatedAt > TARGET_ROUTE_TTL_MS) {
+        routeRegistry.finishRoute(targetId, "FAIL", "Target route expired");
+        await safeRemovePersistedTargetRoute(targetId);
+        route = null;
+      }
+    }
+    if (!route) route = await restoreTargetRoute(targetId);
+  } catch (error) {
+    return { ok: false, error: toAppError(error, "无法恢复 Focussend 目标位置，请重新选择。", "ROUTE_RECOVERY_FAILED") };
+  }
+  route = route ? routeRegistry.beginWrite(targetId) : null;
   if (!route) return { ok: false, error: createAppError("TARGET_STALE", "所选文字位置已经失效，请重新选择。") };
+  try {
+    await persistTargetRoute(route);
+  } catch (error) {
+    routeLog("[ROUTE_TOUCH_WARNING] " + (error instanceof Error ? error.message : String(error)));
+  }
   routeLog(`[WRITE_ROUTE] target=${targetId} tab=${route.tabId} frame=${route.frameId}`);
   try {
     routeLog(`[PING_ROUTE] target=${targetId} tab=${route.tabId} frame=${route.frameId}`);
@@ -99,12 +227,14 @@ async function routeTargetCommand<T>(targetId: string, command: RuntimeMessage):
     const success = Boolean(response?.ok);
     if (!response) await clearFrameLocalTarget(targetId);
     routeRegistry.finishRoute(targetId, success ? "PASS" : "FAIL", response?.error?.userMessage);
+    await safeRemovePersistedTargetRoute(targetId);
     routeLog(`[WRITE_RESULT] target=${targetId} ${success ? "success" : `failure=${response?.error?.code ?? "UNKNOWN"}`}`);
-    return response ?? { ok: false, error: createAppError("FOCUSSEND_FRAME_DISCONNECTED", "目标 frame 没有返回写入结果，请重新选择位置。") };
+    return response ?? { ok: false, error: createAppError("FRAME_GONE", "目标 frame 没有返回写入结果，请重新选择位置。") };
   } catch (error) {
-    const appError = toAppError(error, "Focussend 页面连接已失效，请刷新页面后重新选择位置。", "FOCUSSEND_FRAME_DISCONNECTED");
+    const appError = toAppError(error, "Focussend 页面连接已失效，请刷新页面后重新选择位置。", "FRAME_GONE");
     await clearFrameLocalTarget(targetId);
     routeRegistry.finishRoute(targetId, "FAIL", appError.userMessage);
+    await safeRemovePersistedTargetRoute(targetId);
     routeLog(`[WRITE_RESULT] target=${targetId} failure=${appError.code}`);
     return { ok: false, error: appError };
   }
@@ -125,12 +255,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === "loading" || changeInfo.url) {
     frameRecords.delete(tabId);
     routeRegistry.clearTab(tabId);
+    void clearPersistedRoutesForTab(tabId).catch((error: unknown) => routeLog("[ROUTE_CLEAR_WARNING] " + (error instanceof Error ? error.message : String(error))));
   }
   if (changeInfo.url || changeInfo.status === "complete") void updateSidePanel(tab);
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   frameRecords.delete(tabId);
   routeRegistry.clearTab(tabId);
+  void clearPersistedRoutesForTab(tabId).catch((error: unknown) => routeLog("[ROUTE_CLEAR_WARNING] " + (error instanceof Error ? error.message : String(error))));
 });
 
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
@@ -144,13 +276,17 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       url: typeof candidate.url === "string" ? candidate.url : sender.url ?? "",
       isTopFrame: Boolean(candidate.isTopFrame),
       injectedAt: new Date().toISOString(),
+      status: "YES",
+      source: "hello",
     });
     frameRecords.set(sender.tab.id, frames);
     return false;
   }
   if (candidate.type === "GET_FRAME_DIAGNOSTICS" && typeof candidate.tabId === "number") {
-    sendResponse({ ok: true, data: [...(frameRecords.get(candidate.tabId)?.values() ?? [])] });
-    return false;
+    void probeFrameDiagnostics(candidate.tabId)
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((error: unknown) => sendResponse({ ok: false, error: toAppError(error, "Frame 诊断失败。", "OPERATION_FAILED") }));
+    return true;
   }
   if (candidate.type === "GET_FRAME_ROUTE_INSPECTOR" && typeof candidate.tabId === "number") {
     sendResponse({ ok: true, data: routeRegistry.getInspector(candidate.tabId) });
@@ -184,11 +320,13 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     } as const;
     routeLog(`[TARGET_SELECTED] session=${candidate.pickerSessionId} target=${targetId} sender.frameId=${sender.frameId} sender.url=${sender.url ?? ""}`);
     routeLog(`[ROUTE_CREATED] target=${targetId} tab=${sender.tab.id} frame=${sender.frameId}`);
-    sendResponse({ ok: true });
-    void broadcastPickerCommand(sender.tab.id, "stop", candidate.pickerSessionId)
+    void persistTargetRoute(selection.route)
+      .catch((error: unknown) => routeLog("[ROUTE_PERSIST_WARNING] " + (error instanceof Error ? error.message : String(error))))
+      .then(() => sendResponse({ ok: true }))
+      .then(() => broadcastPickerCommand(sender.tab!.id!, "stop", candidate.pickerSessionId as string))
       .then(() => chrome.runtime.sendMessage({ type: "TEXT_TARGET_PICKED", pickerSessionId: candidate.pickerSessionId, data: selected }))
       .catch(() => forwardPickFailure(candidate.pickerSessionId as string, "无法结束其它 frame 的位置选择器，请重新选择。"));
-    return false;
+    return true;
   }
   if (candidate.type === "TEXT_TARGET_PICKED" && sender.tab?.id !== undefined) {
     sendResponse({ ok: false, error: createAppError("STALE_PICKER_SESSION", "目标选择会话已经结束。") });

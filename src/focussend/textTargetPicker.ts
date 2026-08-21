@@ -1,6 +1,8 @@
 import type { ExactWriteTarget, ExactWriteTargetPickFailure, FocussendSelectorConfig } from "../shared/types";
 import { resolveExactWriteTarget, type ExactWriteTargetResolution } from "./exactWriteTarget";
 
+const PICKER_TIMEOUT_MS = 5 * 60 * 1000;
+
 export interface TextTargetPicker {
   start: (config: FocussendSelectorConfig) => void;
   stop: () => void;
@@ -8,6 +10,7 @@ export interface TextTargetPicker {
   showResult: (status: "success" | "error") => void;
   destroy: () => void;
   isRunning: () => boolean;
+  isObserverActive: () => boolean;
 }
 
 function createOverlay(document: Document, border: string, background: string): HTMLDivElement {
@@ -41,6 +44,7 @@ export function createTextTargetPicker(
   let config: FocussendSelectorConfig | null = null;
   let hovered: ExactWriteTargetResolution | null = null;
   let selected: ExactWriteTargetResolution | null = null;
+  let timeoutId: number | null = null;
   const moduleOverlay = createOverlay(document, "1px dashed #64748b", "rgba(100,116,139,.04)");
   const hoverOverlay = createOverlay(document, "2px solid #2563eb", "rgba(37,99,235,.10)");
   const selectedModuleOverlay = createOverlay(document, "1px dashed #64748b", "rgba(100,116,139,.04)");
@@ -97,18 +101,34 @@ export function createTextTargetPicker(
       positionOverlay(selectedOverlay, selected.editableElement);
     }
   };
-  const selectionObserver = new MutationObserver(() => {
-    if (selected && !selected.editableElement.isConnected) {
-      const targetId = selected.target.targetId;
-      selected = null;
-      selectedModuleOverlay.style.display = "none";
-      selectedOverlay.style.display = "none";
-      onInvalidated?.(targetId);
-    }
-  });
-  selectionObserver.observe(document.documentElement, { childList: true, subtree: true });
+  let selectionObserver: MutationObserver | null = null;
+  const startSelectionObserver = (): void => {
+    if (selectionObserver) return;
+    selectionObserver = new MutationObserver(() => {
+      if (selected && !selected.editableElement.isConnected) {
+        const targetId = selected.target.targetId;
+        selected = null;
+        selectedModuleOverlay.style.display = "none";
+        selectedOverlay.style.display = "none";
+        onInvalidated?.(targetId);
+      }
+    });
+    selectionObserver.observe(document.documentElement, { childList: true, subtree: true });
+  };
+  const stopSelectionObserver = (): void => {
+    selectionObserver?.disconnect();
+    selectionObserver = null;
+  };
+  const clearTimeoutIfNeeded = (): void => {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    timeoutId = null;
+  };
+  const onPageHide = (): void => stop();
+  window.addEventListener("pagehide", onPageHide);
 
   function stop(): void {
+    clearTimeoutIfNeeded();
+    stopSelectionObserver();
     if (!running) return;
     running = false;
     hideHover();
@@ -133,6 +153,8 @@ export function createTextTargetPicker(
       if (destroyed || running) return;
       running = true;
       config = nextConfig;
+      startSelectionObserver();
+      timeoutId = window.setTimeout(stop, PICKER_TIMEOUT_MS);
       document.addEventListener("pointermove", onMove, true);
       document.addEventListener("click", onClick, true);
       document.addEventListener("keydown", onKeyDown, true);
@@ -156,7 +178,8 @@ export function createTextTargetPicker(
     destroy() {
       if (destroyed) return;
       stop();
-      selectionObserver.disconnect();
+      stopSelectionObserver();
+      window.removeEventListener("pagehide", onPageHide);
       moduleOverlay.remove();
       hoverOverlay.remove();
       selectedModuleOverlay.remove();
@@ -165,5 +188,6 @@ export function createTextTargetPicker(
       destroyed = true;
     },
     isRunning: () => running,
+    isObserverActive: () => selectionObserver !== null,
   };
 }

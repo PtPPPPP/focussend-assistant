@@ -105,10 +105,13 @@ function hasMark(element: HTMLElement, text: string, selector: string, styleMatc
   return [...element.querySelectorAll<HTMLElement>(selector)].some((candidate) => normalizeText(candidate.textContent ?? "").includes(normalizeText(text)) && (!styleMatcher || styleMatcher(candidate.ownerDocument.defaultView?.getComputedStyle(candidate) as CSSStyleDeclaration)));
 }
 
-export function verifyRichText(element: HTMLElement, payload: RichTextPayload): RichTextVerificationResult {
+export function verifyRichText(element: HTMLElement, payload: RichTextPayload, before?: { html: string; text: string }): RichTextVerificationResult {
   const warnings: string[] = [];
+  const afterHtml = element.innerHTML;
+  const afterText = readElementText(element);
+  const contentChanged = before ? before.html !== afterHtml || before.text !== afterText : true;
   const documentText = payload.document.spans.map((span) => span.text).join("");
-  const textMatched = normalizeText(readElementText(element)).includes(normalizeText(documentText || payload.text));
+  const textMatched = normalizeText(afterText).includes(normalizeText(documentText || payload.text));
   const marked = <T extends string>(type: T) => payload.document.spans.filter((span) => span.marks.some((mark) => mark.type === type));
   const boldMatched = marked("bold").every((span) => hasMark(element, span.text, "strong,b") || hasMark(element, span.text, "[style*='font-weight']", (style) => Number.parseInt(style.fontWeight, 10) >= 600 || style.fontWeight === "bold"));
   const italicMatched = marked("italic").every((span) => hasMark(element, span.text, "em,i") || hasMark(element, span.text, "[style*='font-style']", (style) => style.fontStyle === "italic"));
@@ -127,7 +130,8 @@ export function verifyRichText(element: HTMLElement, payload: RichTextPayload): 
   if (!italicMatched) warnings.push("斜体格式未保留。");
   if (!underlineMatched) warnings.push("下划线格式未保留。");
   if (!linkMatched) warnings.push("超链接未保留。");
-  return { textMatched, boldMatched, colorMatched, linkMatched, italicMatched, underlineMatched, warnings };
+  if (!contentChanged) warnings.push("目标编辑器内容没有发生变化。");
+  return { exactTarget: true, contentChanged, textMatched, boldMatched, colorMatched, linkMatched, italicMatched, underlineMatched, warnings };
 }
 
 function replayToolbar(element: HTMLElement, payload: RichTextPayload, config: FocussendSelectorConfig): boolean {
@@ -155,6 +159,7 @@ function replayToolbar(element: HTMLElement, payload: RichTextPayload, config: F
 }
 
 export async function writeRichTextToExactTarget(element: HTMLElement, payload: RichTextPayload, config: FocussendSelectorConfig, style?: EmailStyle): Promise<RichTextWriteResult> {
+  const before = { html: element.innerHTML, text: readElementText(element) };
   if (style) applyStyle(element, style);
   const context = detectEditorContext(element);
   let strategy = "PlainTextFallback";
@@ -168,18 +173,18 @@ export async function writeRichTextToExactTarget(element: HTMLElement, payload: 
     }
   } else if (isTextInput(element)) writeInput(element, payload.text);
   else throw new Error("模块没有可识别的编辑区域。");
-  let verification = verifyRichText(element, payload);
+  let verification = verifyRichText(element, payload, before);
   if (!verification.textMatched && context.supportsHtml && insertHtmlWithCommand(element, payload.html)) {
     strategy = "ExecCommandInsertHTML";
-    verification = verifyRichText(element, payload);
+    verification = verifyRichText(element, payload, before);
   }
   if (!verification.boldMatched || !verification.colorMatched || !verification.italicMatched || !verification.underlineMatched || !verification.linkMatched) {
     if (replayToolbar(element, payload, config)) {
       strategy = "ToolbarReplayStrategy";
-      verification = verifyRichText(element, payload);
+      verification = verifyRichText(element, payload, before);
     }
   }
-  const richTextPreserved = verification.textMatched && verification.boldMatched && verification.colorMatched && verification.italicMatched && verification.underlineMatched && verification.linkMatched;
+  const richTextPreserved = verification.exactTarget && verification.contentChanged && verification.textMatched && verification.boldMatched && verification.colorMatched && verification.italicMatched && verification.underlineMatched && verification.linkMatched;
   return { strategy, htmlInserted: payload.html, htmlImmediatelyAfterInput: element.innerHTML, richTextPreserved, verification };
 }
 

@@ -6,7 +6,7 @@ import { DEFAULT_FOCUSSEND_SELECTORS } from "../src/config/focussendSelectors";
 import { collectDiagnostics } from "../src/focussend/diagnostics/editorDiagnostics";
 import { detectModules } from "../src/focussend/diagnostics/moduleDetector";
 import { writeTextAndVerify } from "../src/focussend/moduleWriter";
-import { waitForMutation } from "../src/utils/dom";
+import { waitFor, waitForMutation } from "../src/utils/dom";
 
 function fixture(name: string): string {
   return readFileSync(resolve(__dirname, "fixtures", name), "utf8");
@@ -42,5 +42,11 @@ describe("Focussend DOM tools", () => {
     const promise = waitForMutation(root, () => root.querySelectorAll(".module").length === 2, 1000);
     window.setTimeout(() => root.insertAdjacentHTML("beforeend", "<section class='module'></section>"), 10);
     expect(await promise).toBe(true);
+  });
+
+  it("polls for a slow DOM update until the timeout", async () => {
+    let ready = false;
+    globalThis.setTimeout(() => { ready = true; }, 120);
+    expect(await waitFor(() => ready, 500, 25)).toBe(true);
   });
 });
