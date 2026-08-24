@@ -57,8 +57,6 @@ h3 { margin: 0 0 10px; color: #365b7e; font-size: 12px; }
 .next-step-card p { margin: 7px 0 0; font-size: 12px; line-height: 1.6; }
 
 .task-card { padding-bottom: 13px; }
-.progress { height: 7px; overflow: hidden; border-radius: 999px; background: #e6eef9; }
-.progress > div { height: 100%; border-radius: inherit; background: #70a5ee; transition: width .25s ease; }
 .chunk-filters { display: flex; gap: 5px; margin: 12px 0 9px; overflow-x: auto; }
 .filter-button { padding: 6px 9px; color: #66819f; background: #f1f6fd; font-size: 10px; white-space: nowrap; }
 .filter-button.is-active { color: #fff; background: #4f86dc; }
@@ -68,7 +66,6 @@ h3 { margin: 0 0 10px; color: #365b7e; font-size: 12px; }
 .chunk-card.is-selected { border-color: #75a5e6; box-shadow: 0 0 0 2px #e8f1ff; }
 .chunk-card-icon { color: #5a91dc; font-size: 15px; text-align: center; }
 .chunk-card-copy { min-width: 0; }.chunk-card-copy strong, .chunk-card-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.chunk-card-copy strong { font-size: 11px; }.chunk-card-copy small { margin-top: 3px; color: #8298b0; font-size: 10px; font-weight: 400; }
-.chunk-status { display: inline-block; padding: 3px 6px; border-radius: 999px; color: #6e88a4; background: #edf3fa; font-size: 9px; font-weight: 700; white-space: nowrap; }.chunk-status-placed { color: #3d9260; background: #eaf8ee; }.chunk-status-placing { color: #2f6fed; background: #eaf2ff; }.chunk-status-skipped { color: #8a6b2d; background: #fff7df; }.chunk-status-error { color: #ad4753; background: #fff0f1; }
 .selected-chunk { margin-top: 12px; padding: 11px; border: 1px solid #dce8f7; border-radius: 10px; background: #fff; }.selected-chunk .section-title { margin-bottom: 8px; }.selected-text-preview { max-height: 130px; overflow: auto; padding: 9px; color: #3c5d7c; border-radius: 7px; background: #f7faff; font-size: 12px; line-height: 1.6; white-space: pre-wrap; }.chunk-stats { margin: 7px 0 0; color: #8298b0; font-size: 10px; }.selected-chunk .button-row { margin-top: 10px; }.selected-image-preview { display: block; width: 100%; max-height: 170px; object-fit: contain; margin-bottom: 8px; border-radius: 7px; background: #f1f5fa; }.selected-chunk > p { margin: 5px 0; color: #486682; font-size: 11px; }.selected-chunk > small { display: block; color: #8298b0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 
 .advanced-panel { margin: 14px 0; border: 1px solid #dce8f7; border-radius: 12px; background: rgba(255,255,255,.7); }

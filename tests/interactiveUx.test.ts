@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AssistantApp } from "../src/sidepanel/App";
 import { DEFAULT_EMAIL_STYLE_PRESET } from "../src/config/emailStylePreset";
 import { DEFAULT_FOCUSSEND_SELECTORS } from "../src/config/focussendSelectors";
-import { createLayoutSession, selectChunk, setChunkPlacementState } from "../src/focussend/layoutSession";
+import { createLayoutSession, selectChunk } from "../src/focussend/layoutSession";
 import type { ParsedArticle, StoredState } from "../src/shared/types";
 
 function article(blocks: ParsedArticle["blocks"]): ParsedArticle {
@@ -29,18 +29,20 @@ describe("free layout UX", () => {
     const source = article([{ id: "text-1", type: "paragraph", text: "正文", enabled: true }]);
     const workspace = (appWithState(source) as unknown as { renderTaskWorkspace: (article: ParsedArticle, focussend: boolean) => string }).renderTaskWorkspace(source, true);
     expect(workspace).toContain("放置到 Focussend");
-    expect(workspace).toContain("未放置");
+    expect(workspace).not.toContain("已放置");
+    expect(workspace).not.toContain("放置中");
     expect(workspace).not.toContain("填充当前模板");
     expect(workspace).not.toContain("选择填充起始区域");
     expect(workspace).not.toContain("自动复制");
   });
 
-  it("renders manual image handling without blocking text chunks", () => {
+  it("renders manual image details without placement-state controls", () => {
     const source = article([{ id: "image-1", type: "image", text: "", src: "https://example.com/image.png", enabled: true }]);
     const workspace = (appWithState(source) as unknown as { renderTaskWorkspace: (article: ParsedArticle, focussend: boolean) => string }).renderTaskWorkspace(source, true);
-    expect(workspace).toContain("标记为已放置");
-    expect(workspace).toContain("标记跳过");
-    expect(workspace).not.toContain("等待插图");
+    expect(workspace).toContain("复制 URL");
+    expect(workspace).toContain("下载图片");
+    expect(workspace).not.toContain("标记为已放置");
+    expect(workspace).not.toContain("标记跳过");
   });
 
   it("renders one-click download for all collected article images", () => {
@@ -114,8 +116,6 @@ describe("free layout UX", () => {
       details!.open = true;
       placeButton!.focus();
 
-      const nextState = (app as unknown as { state: StoredState }).state;
-      nextState.layoutSession = setChunkPlacementState(nextState.layoutSession!, nextState.layoutSession!.selectedChunkId!, "placing");
       Object.assign(app as unknown as Record<string, unknown>, { pickingTextTarget: true });
       (app as unknown as { updatePlacementWorkspace: () => void }).updatePlacementWorkspace();
 
@@ -127,6 +127,42 @@ describe("free layout UX", () => {
       expect(placeButton?.disabled).toBe(false);
       expect(placeButton?.textContent).toBe("正在选择位置…");
       expect(root.querySelector("#placement-notices")?.textContent).toContain("正在为所选内容块选择 Focussend 位置");
+    } finally {
+      root.remove();
+    }
+  });
+
+  it("keeps the side panel scroll when a Focussend text target is picked", async () => {
+    const source = article([{ id: "text-1", type: "paragraph", text: "正文", enabled: true }]);
+    const app = appWithState(source);
+    const state = (app as unknown as { state: StoredState }).state;
+    Object.assign(app as unknown as Record<string, unknown>, {
+      state: { ...state, article: source },
+      currentTab: { id: 7 },
+      activeUrl: "https://main.focussend.com/",
+      health: { expectedContext: "focussend", connected: true, frames: [] },
+      pickingTextTarget: true,
+    });
+    const root = (app as unknown as { root: HTMLElement }).root;
+    document.body.append(root);
+    try {
+      (app as unknown as { render: () => void }).render();
+      const list = root.querySelector<HTMLElement>(".chunk-list");
+      const details = root.querySelector<HTMLDetailsElement>(".advanced-panel");
+      const placeButton = root.querySelector<HTMLButtonElement>("#place-selected-chunk");
+      expect(list).toBeTruthy();
+      expect(details).toBeTruthy();
+      expect(placeButton).toBeTruthy();
+      list!.scrollTop = 160;
+      details!.open = true;
+
+      await (app as unknown as { handleTextTargetPicked: (target: { targetId: string; previewText: string; editorKind: "focussend-froala"; editableOrdinal: number }) => Promise<void> }).handleTextTargetPicked({ targetId: "target-1", previewText: "目标区域", editorKind: "focussend-froala", editableOrdinal: 0 });
+
+      expect(root.querySelector(".chunk-list")).toBe(list);
+      expect(root.querySelector<HTMLElement>(".chunk-list")?.scrollTop).toBe(160);
+      expect(root.querySelector<HTMLDetailsElement>(".advanced-panel")?.open).toBe(true);
+      expect(root.querySelector("#place-selected-chunk")).toBe(placeButton);
+      expect(placeButton?.disabled).toBe(true);
     } finally {
       root.remove();
     }

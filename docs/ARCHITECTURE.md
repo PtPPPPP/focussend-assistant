@@ -50,7 +50,7 @@ The chunker is the current production text-module model. The older standalone `A
 - active tab and Content Script health;
 - article collection and stored state;
 - chunk filters and chunk selection;
-- Focussend target picker and placement state;
+- Focussend target picker and current selection;
 - image download feedback;
 - diagnostics and logs.
 
@@ -158,7 +158,7 @@ focussend-assistant-state
 It contains:
 
 - current `ParsedArticle`;
-- `LayoutSession` and chunk statuses;
+- `LayoutSession` and current selected chunk;
 - Focussend selectors;
 - style presets;
 - application logs.
