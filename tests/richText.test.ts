@@ -45,6 +45,13 @@ describe("rich text pipeline", () => {
     expect(payload.html).toContain("</p><p>");
   });
 
+  it("保留有序和无序列表的 HTML 语义", () => {
+    const dom = new JSDOM("<!doctype html><body></body>");
+    const html = sanitizeRichTextHtml("<ul><li>项目一</li><li><strong>项目二</strong></li></ul><ol><li>步骤一</li></ol>", dom.window.document);
+    expect(html).toContain("<ul><li>项目一</li><li><strong>项目二</strong></li></ul>");
+    expect(html).toContain("<ol><li>步骤一</li></ol>");
+  });
+
   it("写入 Froala 后仍保留多段结构和首行缩进", async () => {
     const dom = new JSDOM(fixture("focussend-rich-editor.html"), { url: "https://main.focussend.com/editor" });
     const editable = dom.window.document.querySelector<HTMLElement>(".fr-element.fr-view") as HTMLElement;

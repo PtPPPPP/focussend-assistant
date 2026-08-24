@@ -13,6 +13,10 @@ describe("configuration and filename helpers", () => {
 
   it("validates the default style preset", () => {
     expect(validateStylePreset(DEFAULT_EMAIL_STYLE_PRESET)).toBe(true);
+    expect(DEFAULT_EMAIL_STYLE_PRESET.title).toEqual({ fontSize: "24px", fontWeight: "700", color: "#222222", lineHeight: "1.4", textAlign: "left" });
+    expect(DEFAULT_EMAIL_STYLE_PRESET.text).toEqual({ fontSize: "12px", fontWeight: "400", color: "#333333", lineHeight: "1.8", textAlign: "left" });
+    expect(DEFAULT_EMAIL_STYLE_PRESET.heading.fontSize).toBe("20px");
+    expect(DEFAULT_EMAIL_STYLE_PRESET.caption.fontSize).toBe("13px");
     expect(validateStylePreset({ ...DEFAULT_EMAIL_STYLE_PRESET, title: { ...DEFAULT_EMAIL_STYLE_PRESET.title, color: "red" } })).toBe(false);
   });
 

@@ -293,9 +293,11 @@ function createTextBlock(element: HTMLElement, index: number, baseUrl: string): 
   if (!text) return null;
   const tag = element.tagName.toLowerCase();
   const type = tag === "figcaption" ? "caption" : looksLikeHeading(element) ? "heading" : "paragraph";
+  const listContainer = tag === "li" ? element.closest("ul,ol") : null;
+  const listType = listContainer?.tagName.toLowerCase() === "ol" ? "ordered" : listContainer?.tagName.toLowerCase() === "ul" ? "unordered" : undefined;
   const tagLevel = Number.parseInt(tag.slice(1), 10);
   const preservedStyle = textBlockStyle(element);
-  return { id: `block-${index}`, type, text, html: inlineComputedTextStyles(element, baseUrl), sourceHtml: element.innerHTML, ...(preservedStyle ? { paragraphStyle: preservedStyle } : {}), textAlignment: textAlignment(element), domIndex: index, level: type === "heading" && tagLevel >= 1 && tagLevel <= 3 ? tagLevel as 1 | 2 | 3 : undefined, enabled: true };
+  return { id: `block-${index}`, type, text, html: inlineComputedTextStyles(element, baseUrl), sourceHtml: element.innerHTML, ...(preservedStyle ? { paragraphStyle: preservedStyle } : {}), ...(listType ? { listType } : {}), textAlignment: textAlignment(element), domIndex: index, level: type === "heading" && tagLevel >= 1 && tagLevel <= 3 ? tagLevel as 1 | 2 | 3 : undefined, enabled: true };
 }
 
 interface CollectedBody {

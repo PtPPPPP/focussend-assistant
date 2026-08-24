@@ -1,7 +1,7 @@
 import { DEFAULT_FOCUSSEND_SELECTORS } from "../config/focussendSelectors";
 import { DEFAULT_EMAIL_STYLE_PRESET } from "../config/emailStylePreset";
 import { createLayoutSession, setChunkPlacementState, syncLayoutSession } from "../focussend/layoutSession";
-import type { LayoutSession, LogEntry, ParsedArticle, StoredState } from "./types";
+import type { EmailStyle, EmailStylePreset, LayoutSession, LogEntry, ParsedArticle, StoredState } from "./types";
 
 const STORAGE_KEY = "focussend-assistant-state";
 
@@ -27,6 +27,20 @@ type LegacyStoredState = Partial<Omit<StoredState, "schemaVersion" | "layoutSess
   taskMode?: unknown;
   snapshot?: unknown;
 };
+
+function styleOverride(value: unknown): Partial<EmailStyle> {
+  return value && typeof value === "object" ? value as Partial<EmailStyle> : {};
+}
+
+function normalizeStylePreset(value: unknown): EmailStylePreset {
+  const candidate = value && typeof value === "object" ? value as Partial<EmailStylePreset> : {};
+  return {
+    title: { ...DEFAULT_EMAIL_STYLE_PRESET.title, ...styleOverride(candidate.title), fontSize: DEFAULT_EMAIL_STYLE_PRESET.title.fontSize },
+    heading: { ...DEFAULT_EMAIL_STYLE_PRESET.heading, ...styleOverride(candidate.heading) },
+    text: { ...DEFAULT_EMAIL_STYLE_PRESET.text, ...styleOverride(candidate.text), fontSize: DEFAULT_EMAIL_STYLE_PRESET.text.fontSize },
+    caption: { ...DEFAULT_EMAIL_STYLE_PRESET.caption, ...styleOverride(candidate.caption) },
+  };
+}
 
 function isLayoutSession(value: unknown): value is LayoutSession {
   if (!value || typeof value !== "object") return false;
@@ -64,7 +78,7 @@ function normalizeStoredState(candidate: LegacyStoredState): StoredState {
     ...(article ? { article } : {}),
     layoutSession,
     selectors: candidate.selectors ?? DEFAULT_FOCUSSEND_SELECTORS,
-    stylePreset: candidate.stylePreset ?? DEFAULT_EMAIL_STYLE_PRESET,
+    stylePreset: normalizeStylePreset(candidate.stylePreset),
     logs: Array.isArray(candidate.logs) ? candidate.logs : [],
   };
 }

@@ -1,7 +1,7 @@
 import type { ArticleBlock, FormatPipelineDiagnostics, RichTextDocument, RichTextMark, RichTextPayload, RichTextSpan } from "./types";
 import { normalizeText } from "../utils/text";
 
-const ALLOWED_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "strong", "b", "em", "i", "u", "s", "a", "br", "span", "sup", "sub"]);
+const ALLOWED_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "strong", "b", "em", "i", "u", "s", "a", "br", "span", "sup", "sub"]);
 const ALLOWED_STYLES = new Set(["color", "font-weight", "font-style", "text-decoration", "font-size", "line-height", "text-align", "text-indent", "margin-left", "padding-left", "margin-top", "margin-bottom"]);
 
 function escapeHtml(text: string): string {

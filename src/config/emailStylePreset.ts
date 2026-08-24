@@ -1,9 +1,9 @@
 import type { EmailStylePreset } from "../shared/types";
 
 export const DEFAULT_EMAIL_STYLE_PRESET: EmailStylePreset = {
-  title: { fontSize: "28px", fontWeight: "700", color: "#222222", lineHeight: "1.4", textAlign: "left" },
+  title: { fontSize: "24px", fontWeight: "700", color: "#222222", lineHeight: "1.4", textAlign: "left" },
   heading: { fontSize: "20px", fontWeight: "700", color: "#333333", lineHeight: "1.5", textAlign: "left" },
-  text: { fontSize: "16px", fontWeight: "400", color: "#333333", lineHeight: "1.8", textAlign: "left" },
+  text: { fontSize: "12px", fontWeight: "400", color: "#333333", lineHeight: "1.8", textAlign: "left" },
   caption: { fontSize: "13px", fontWeight: "400", color: "#777777", lineHeight: "1.6", textAlign: "center" },
 };
 

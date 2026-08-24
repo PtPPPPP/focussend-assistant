@@ -15,6 +15,7 @@ export interface ArticleBlock {
   sourceHtml?: string;
   paragraphStyle?: string;
   textAlignment?: "centered" | "normal";
+  listType?: "unordered" | "ordered";
   domIndex?: number;
   level?: 1 | 2 | 3;
   src?: string;

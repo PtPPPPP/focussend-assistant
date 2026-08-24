@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLayoutSession, setChunkPlacementState } from "../src/focussend/layoutSession";
+import { DEFAULT_EMAIL_STYLE_PRESET } from "../src/config/emailStylePreset";
 import { appendLogs, loadStoredState, resetStoredStateForTests, saveArticle, saveStoredState } from "../src/shared/storage";
 import type { ParsedArticle } from "../src/shared/types";
 
@@ -79,5 +80,21 @@ describe("LayoutSession storage", () => {
     ]);
     const restored = await loadStoredState();
     expect(restored.logs.map((entry) => entry.id)).toEqual(["log-a", "log-b"]);
+  });
+
+  it("updates only title and body font sizes when loading an older stored preset", async () => {
+    storage[STORAGE_KEY] = {
+      schemaVersion: 3,
+      stylePreset: {
+        ...DEFAULT_EMAIL_STYLE_PRESET,
+        title: { ...DEFAULT_EMAIL_STYLE_PRESET.title, fontSize: "28px", color: "#112233" },
+        text: { ...DEFAULT_EMAIL_STYLE_PRESET.text, fontSize: "16px", lineHeight: "2" },
+      },
+    };
+    const restored = await loadStoredState();
+    expect(restored.stylePreset.title).toEqual({ ...DEFAULT_EMAIL_STYLE_PRESET.title, fontSize: "24px", color: "#112233" });
+    expect(restored.stylePreset.text).toEqual({ ...DEFAULT_EMAIL_STYLE_PRESET.text, fontSize: "12px", lineHeight: "2" });
+    expect(restored.stylePreset.heading).toEqual(DEFAULT_EMAIL_STYLE_PRESET.heading);
+    expect(restored.stylePreset.caption).toEqual(DEFAULT_EMAIL_STYLE_PRESET.caption);
   });
 });

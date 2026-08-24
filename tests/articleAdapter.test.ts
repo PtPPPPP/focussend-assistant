@@ -83,4 +83,18 @@ describe("qdChinaAdapter", () => {
   it("清理不安全内联 HTML，同时保留文本", () => {
     expect(filterArticleTextFromHtml("<strong>重点</strong><script>alert(1)</script>")).toBe("重点");
   });
+
+  it("采集列表项时记录有序或无序列表语义", () => {
+    const dom = new JSDOM(`
+      <main>
+        <h1>列表格式测试文章</h1>
+        <p>发布日期：2026-04-11</p>
+        <ul><li>无序项目一包含足够长的说明文字，以满足正文质量检查的最小长度要求。</li><li>无序项目二继续补充说明文字，确保列表正文可以被可靠地识别和采集。</li></ul>
+        <ol><li>有序步骤一。</li><li>有序步骤二。</li></ol>
+      </main>
+    `, { url: "https://www.qd-china.com/zh/news/detail/list" });
+    const article = qdChinaAdapter.extractArticle(dom.window.document);
+    const listBlocks = article.blocks.filter((block) => block.listType);
+    expect(listBlocks.map((block) => block.listType)).toEqual(["unordered", "unordered", "ordered", "ordered"]);
+  });
 });

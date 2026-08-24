@@ -84,6 +84,20 @@ describe("groupBlocksIntoModuleChunks", () => {
     expect(chunks[0]?.type === "text" && chunks[0].html).toContain("https://example.com");
   });
 
+  it("将连续列表项包装为真实列表，并在纯文本中保留分点符号", () => {
+    const unorderedA = { ...text("li-1", "第一项"), listType: "unordered" as const };
+    const unorderedB = { ...text("li-2", "第二项"), listType: "unordered" as const };
+    const orderedA = { ...text("ol-1", "第一步"), listType: "ordered" as const };
+    const orderedB = { ...text("ol-2", "第二步"), listType: "ordered" as const };
+    const chunks = groupBlocksIntoModuleChunks([unorderedA, unorderedB, orderedA, orderedB]);
+    const chunk = chunks[0];
+    expect(chunk?.type).toBe("text");
+    if (chunk?.type !== "text") return;
+    expect(chunk.html).toContain("<ul>\n<li>第一项</li>\n<li>第二项</li>\n</ul>");
+    expect(chunk.html).toContain("<ol>\n<li>第一步</li>\n<li>第二步</li>\n</ol>");
+    expect(chunk.text).toBe("• 第一项\n\n• 第二项\n\n1. 第一步\n\n2. 第二步");
+  });
+
   it("标题独立，日期并入第一组文字", () => {
     const chunks = groupBlocksIntoModuleChunks([text("title", "文章标题", "title"), text("date", "2026-08-07", "date"), text("p1", "第一段")]);
     expect(chunks.map((chunk) => chunk.type)).toEqual(["title", "text"]);

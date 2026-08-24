@@ -3,11 +3,52 @@ import { articleBlockHtml, blockAlignment } from "../shared/articleTextModules";
 import type { ArticleBlock, ImageModuleChunk, ModuleChunk, ModuleChunkStats, TextModuleChunk, TitleModuleChunk } from "../shared/types";
 import { normalizeText } from "../utils/text";
 
+function textChunkHtml(blocks: ArticleBlock[]): string {
+  const html: string[] = [];
+  let activeList: ArticleBlock["listType"];
+  const closeList = () => {
+    if (activeList) html.push(activeList === "ordered" ? "</ol>" : "</ul>");
+    activeList = undefined;
+  };
+  for (const block of blocks) {
+    if (block.listType) {
+      if (activeList !== block.listType) {
+        closeList();
+        html.push(block.listType === "ordered" ? "<ol>" : "<ul>");
+        activeList = block.listType;
+      }
+      html.push(articleBlockHtml(block));
+      continue;
+    }
+    closeList();
+    html.push(articleBlockHtml(block));
+  }
+  closeList();
+  return html.join("\n");
+}
+
+function textChunkPlainText(blocks: ArticleBlock[]): string {
+  let activeList: ArticleBlock["listType"];
+  let orderedIndex = 0;
+  return blocks.map((block) => {
+    const text = normalizeText(block.text);
+    if (!block.listType) {
+      activeList = undefined;
+      orderedIndex = 0;
+      return text;
+    }
+    if (activeList !== block.listType) orderedIndex = 0;
+    activeList = block.listType;
+    orderedIndex += 1;
+    return block.listType === "ordered" ? `${orderedIndex}. ${text}` : `• ${text}`;
+  }).filter(Boolean).join("\n\n");
+}
+
 function textChunk(id: string, blocks: ArticleBlock[]): TextModuleChunk {
   const firstBlock = blocks[0];
   if (!firstBlock) throw new Error("文字模块不能为空。");
-  const html = blocks.map(articleBlockHtml).join("\n");
-  const text = blocks.map((block) => normalizeText(block.text)).filter(Boolean).join("\n\n");
+  const html = textChunkHtml(blocks);
+  const text = textChunkPlainText(blocks);
   const richText = typeof document === "undefined" ? { spans: [] } : buildRichTextPayload({ ...firstBlock, text, html }).document;
   return { id, type: "text", alignment: blockAlignment(firstBlock), blocks: [...blocks], text, html, richText };
 }

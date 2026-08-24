@@ -37,6 +37,7 @@ The article scanner is intentionally separate from downloading. It returns `Pars
 - consecutive normal text blocks are merged;
 - consecutive centered text blocks are merged;
 - a normal/center alignment change creates a new text chunk;
+- consecutive list items are wrapped as semantic `ul` or `ol` blocks;
 - images are independent hard-boundary chunks;
 - disabled or empty blocks are skipped.
 
