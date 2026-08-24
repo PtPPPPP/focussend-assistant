@@ -78,6 +78,7 @@ export class AssistantApp {
   private batchImageDownloadStatus: string | null = null;
   private textCopyStatus: string | null = null;
   private feedback: Feedback | null = null;
+  private refreshing = false;
   private mounted = false;
   private readonly refreshGeneration = new GenerationGate();
   private readonly tabOperationGeneration = new GenerationGate();
@@ -137,7 +138,7 @@ export class AssistantApp {
     this.root.innerHTML = `
       <header class="app-header">
         <div><p class="eyebrow">FOCUSSEND ASSISTANT</p><h1>Focussend 排版助手</h1></div>
-        <button id="refresh" class="icon-button" title="刷新">↻</button>
+        <button id="refresh" class="icon-button" title="重新检测当前页面" aria-label="重新检测当前页面" ${this.refreshing ? "disabled" : ""}>${this.refreshing ? "…" : "↻"}</button>
       </header>
       ${this.renderConnectionStatus(qd, focussend)}
       <div id="app-feedback">${this.renderFeedback()}</div>
@@ -158,6 +159,29 @@ export class AssistantApp {
     const container = this.root.querySelector<HTMLElement>("#app-feedback");
     if (container) container.innerHTML = this.renderFeedback();
     else this.render();
+  }
+
+  private updateRefreshButton(): void {
+    const button = this.root.querySelector<HTMLButtonElement>("#refresh");
+    if (!button) return;
+    button.disabled = this.refreshing;
+    button.textContent = this.refreshing ? "…" : "↻";
+    button.title = this.refreshing ? "正在重新检测…" : "重新检测当前页面";
+  }
+
+  private async refreshFromButton(): Promise<void> {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    this.updateRefreshButton();
+    try {
+      await this.refresh();
+      this.setFeedback({ kind: "success", message: "已重新检测当前页面的连接和 Frame 状态；网页本身没有重新加载。" });
+    } catch (error) {
+      this.setFeedback({ kind: "error", message: error instanceof Error ? `重新检测失败：${error.message}` : "重新检测失败，请重试。" });
+    } finally {
+      this.refreshing = false;
+      this.updateRefreshButton();
+    }
   }
 
   private renderConnectionStatus(qd: boolean, focussend: boolean): string {
@@ -241,7 +265,7 @@ export class AssistantApp {
   private renderAdvancedSettings(article: ParsedArticle | undefined, qd: boolean, focussend: boolean): string {
     return `<details class="advanced-panel"><summary>高级设置与诊断</summary><div class="advanced-content">
       <section class="advanced-section"><h3>文章与数据</h3><div class="button-row"><button id="import" class="secondary">导入 JSON</button><button id="export" class="secondary" ${article ? "" : "disabled"}>导出 JSON</button><button id="debug-article" class="secondary" ${qd ? "" : "disabled"}>正文识别详情</button></div><input id="file-input" type="file" accept="application/json" hidden /><pre id="article-diagnostics" class="output" hidden></pre></section>
-      <section class="advanced-section"><h3>开发与诊断</h3><div class="button-grid"><button id="diagnose" ${focussend ? "" : "disabled"}>诊断编辑器</button><button id="picker" class="secondary" ${focussend ? "" : "disabled"}>元素拾取</button><button id="modules" class="secondary" ${focussend ? "" : "disabled"}>模块识别</button><button id="test-target-location" class="secondary" ${focussend ? "" : "disabled"}>测试目标定位</button><button id="live-probe" class="secondary" ${focussend ? "" : "disabled"}>运行 Focussend 页面检查</button><button id="smoke-test" class="secondary" ${focussend ? "" : "disabled"}>测试 Focussend 放置链路</button><button id="selectors" class="secondary">选择器配置</button></div><div class="button-row"><button id="pick-rich-target" class="secondary" ${focussend ? "" : "disabled"}>测试文字模块</button><button id="test-rich-text" class="secondary" ${focussend ? "" : "disabled"}>测试 Froala 写入</button><button id="diagnose-format" class="secondary" ${focussend ? "" : "disabled"}>格式链路</button></div><pre id="diagnostics" class="output" hidden></pre><pre class="output target-test-output">${this.targetTestOutput ? escapeHtml(JSON.stringify(this.targetTestOutput, null, 2)) : ""}</pre><h4>Frame Route Inspector</h4><pre class="output">${escapeHtml(JSON.stringify(this.routeInspector, null, 2))}</pre></section>
+      <section class="advanced-section"><h3>开发与诊断</h3><div class="button-grid"><button id="diagnose" ${focussend ? "" : "disabled"}>诊断编辑器</button><button id="picker" class="secondary" ${focussend ? "" : "disabled"}>元素拾取</button><button id="modules" class="secondary" ${focussend ? "" : "disabled"}>模块识别</button><button id="test-target-location" class="secondary" ${focussend ? "" : "disabled"}>测试目标定位</button><button id="live-probe" class="secondary" ${focussend ? "" : "disabled"}>运行 Focussend 页面检查</button><button id="smoke-test" class="secondary" ${focussend ? "" : "disabled"}>测试 Focussend 放置链路</button><button id="selectors" class="secondary">选择器配置</button></div><div class="button-row"><button id="pick-rich-target" class="secondary" ${focussend ? "" : "disabled"}>测试文字模块</button><button id="test-rich-text" class="secondary" ${focussend ? "" : "disabled"}>测试 Froala 写入</button><button id="diagnose-format" class="secondary" ${focussend ? "" : "disabled"}>格式链路</button></div><pre id="diagnostics" class="output" hidden></pre><pre class="output target-test-output">${this.targetTestOutput ? escapeHtml(JSON.stringify(this.targetTestOutput, null, 2)) : ""}</pre><h4>Frame Route Inspector</h4><pre id="frame-route-inspector" class="output">${escapeHtml(JSON.stringify(this.routeInspector, null, 2))}</pre></section>
       <section class="advanced-section"><h3>连接详情</h3>${focussend ? this.renderContentScriptHealth() : "<p class=\"empty\">当前页面不是 Focussend。</p>"}</section>
       ${article ? this.renderBlocks(article) : ""}${article ? this.renderModuleChunks(article) : ""}${article ? this.renderImages(article) : ""}${this.renderLogs()}
     </div></details>`;
@@ -324,11 +348,15 @@ export class AssistantApp {
   }
 
   private renderLogs(): string {
-    return `<section class="card"><div class="section-title"><h2>日志</h2><span>${this.state.logs.length} 条</span></div><div class="button-row"><button id="copy-logs" class="secondary">复制日志</button><button id="export-logs" class="secondary">导出日志</button><button id="clear-logs" class="secondary">清空日志</button></div><div class="logs">${this.state.logs.slice(-30).reverse().map((entry) => `<div class="log-line log-${entry.level.toLowerCase()}"><time>${escapeHtml(new Date(entry.createdAt).toLocaleTimeString())}</time><span>${escapeHtml(entry.message)}</span></div>`).join("") || "<p class=\"empty\">暂无日志。</p>"}</div></section>`;
+    return `<section class="card"><div class="section-title"><h2>日志</h2><span id="logs-count">${this.state.logs.length} 条</span></div><div class="button-row"><button id="copy-logs" class="secondary">复制日志</button><button id="export-logs" class="secondary">导出日志</button><button id="clear-logs" class="secondary">清空日志</button></div><div id="logs-content" class="logs">${this.renderLogLines()}</div></section>`;
+  }
+
+  private renderLogLines(): string {
+    return this.state.logs.slice(-30).reverse().map((entry) => `<div class="log-line log-${entry.level.toLowerCase()}"><time>${escapeHtml(new Date(entry.createdAt).toLocaleTimeString())}</time><span>${escapeHtml(entry.message)}</span></div>`).join("") || "<p class=\"empty\">暂无日志。</p>";
   }
 
   private bindEvents(): void {
-    this.root.querySelector("#refresh")?.addEventListener("click", () => void this.refresh());
+    this.root.querySelector("#refresh")?.addEventListener("click", () => void this.refreshFromButton());
     this.root.querySelector("#collect")?.addEventListener("click", () => void this.collect());
     this.root.querySelector("#recollect")?.addEventListener("click", () => void this.collect());
     this.root.querySelector("#debug-article")?.addEventListener("click", () => void this.debugArticle());
@@ -649,10 +677,12 @@ export class AssistantApp {
     this.showOutput(response);
   }
 
-  private async isCurrentTabIdentity(tabId: number, pageUrl: string, operation: number): Promise<boolean> {
+  private async isCurrentTabIdentity(tabId: number, pageUrl: string, operation: number, allowFocussendUrlChange = false): Promise<boolean> {
     if (!this.tabOperationGeneration.isCurrent(operation)) return false;
     const tab = await getActiveTab();
-    return this.tabOperationGeneration.isCurrent(operation) && tab?.id === tabId && (tab.url ?? "") === pageUrl;
+    const currentUrl = tab?.url ?? "";
+    const samePage = allowFocussendUrlChange ? isFocussendPage(currentUrl) : currentUrl === pageUrl;
+    return this.tabOperationGeneration.isCurrent(operation) && tab?.id === tabId && samePage;
   }
 
   private async ensureFocussendConnection(): Promise<boolean> {
@@ -852,7 +882,7 @@ export class AssistantApp {
       targetId: target.targetId,
       chunkId,
     });
-    const current = await this.isCurrentTabIdentity(tabId, pageUrl, operation);
+    const current = await this.isCurrentTabIdentity(tabId, pageUrl, operation, true);
     const pickerSessionId = this.pickerSessionId ?? "";
     this.textTarget = null;
     this.pendingTextTarget = null;
@@ -934,7 +964,16 @@ export class AssistantApp {
     if (currentTab?.id !== tabId || (currentTab.url ?? "") !== pageUrl) return;
     this.state = state;
     this.routeInspector = await getFrameRouteInspector(tabId);
-    this.render();
+    this.updateRuntimeDiagnostics();
+  }
+
+  private updateRuntimeDiagnostics(): void {
+    const inspector = this.root.querySelector<HTMLElement>("#frame-route-inspector");
+    if (inspector) inspector.textContent = JSON.stringify(this.routeInspector, null, 2);
+    const logCount = this.root.querySelector<HTMLElement>("#logs-count");
+    if (logCount) logCount.textContent = `${this.state.logs.length} 条`;
+    const logs = this.root.querySelector<HTMLElement>("#logs-content");
+    if (logs) logs.innerHTML = this.renderLogLines();
   }
   private showError(message: string): void { void logger.error(message); window.alert(message); }
   private createPickerSessionId(): string {

@@ -131,4 +131,90 @@ describe("free layout UX", () => {
       root.remove();
     }
   });
+
+  it("keeps the side panel scroll and details state when route logs update", () => {
+    const source = article([{ id: "text-1", type: "paragraph", text: "正文", enabled: true }]);
+    const app = appWithState(source);
+    const state = (app as unknown as { state: StoredState }).state;
+    Object.assign(app as unknown as Record<string, unknown>, {
+      state: { ...state, article: source, logs: [{ id: "route-log", level: "DEBUG", message: "[PICKER_START]", createdAt: "2026-08-24T00:00:00.000Z" }] },
+      activeUrl: "https://main.focussend.com/",
+      health: { expectedContext: "focussend", connected: true, frames: [] },
+      routeInspector: { pickerSessionId: "picker-1", targetId: null, selectedFrom: null, writeRoutedTo: null, result: "PENDING" },
+    });
+    const root = (app as unknown as { root: HTMLElement }).root;
+    document.body.append(root);
+    try {
+      (app as unknown as { render: () => void }).render();
+      const list = root.querySelector<HTMLElement>(".chunk-list");
+      const details = root.querySelector<HTMLDetailsElement>(".advanced-panel");
+      expect(list).toBeTruthy();
+      expect(details).toBeTruthy();
+      list!.scrollTop = 160;
+      details!.open = true;
+
+      (app as unknown as { updateRuntimeDiagnostics: () => void }).updateRuntimeDiagnostics();
+
+      expect(root.querySelector(".chunk-list")).toBe(list);
+      expect(root.querySelector<HTMLElement>(".chunk-list")?.scrollTop).toBe(160);
+      expect(root.querySelector<HTMLDetailsElement>(".advanced-panel")?.open).toBe(true);
+      expect(root.querySelector("#frame-route-inspector")?.textContent).toContain("picker-1");
+      expect(root.querySelector("#logs-content")?.textContent).toContain("[PICKER_START]");
+    } finally {
+      root.remove();
+    }
+  });
+
+  it("accepts a direct placement result and rejects the obsolete wrapper shape", () => {
+    const app = appWithState();
+    const result = {
+      chunkId: "text-chunk-1",
+      success: true,
+      textPersisted: true,
+      richTextStatus: "full" as const,
+      warnings: [],
+      persist1s: true,
+      noCrossWrite: true,
+      strategy: "FroalaWriteStrategy",
+    };
+    const isTextPlacementResult = (app as unknown as { isTextPlacementResult: (value: unknown) => boolean }).isTextPlacementResult;
+    expect(isTextPlacementResult.call(app, result)).toBe(true);
+    expect(isTextPlacementResult.call(app, { accepted: true, placement: result })).toBe(false);
+  });
+
+  it("keeps a successful write current when the same Focussend tab changes SPA URL", async () => {
+    Object.defineProperty(globalThis, "chrome", {
+      configurable: true,
+      value: { tabs: { query: async () => [{ id: 7, url: "https://main.focussend.com/editor?draft=2" }] } },
+    });
+    try {
+      const app = appWithState();
+      const generation = (app as unknown as { tabOperationGeneration: { next: () => number } }).tabOperationGeneration.next();
+      const isCurrentTabIdentity = (app as unknown as { isCurrentTabIdentity: (tabId: number, pageUrl: string, operation: number, allowFocussendUrlChange: boolean) => Promise<boolean> }).isCurrentTabIdentity;
+      expect(await isCurrentTabIdentity.call(app, 7, "https://main.focussend.com/editor?draft=1", generation, true)).toBe(true);
+      expect(await isCurrentTabIdentity.call(app, 7, "https://main.focussend.com/editor?draft=1", generation, false)).toBe(false);
+    } finally {
+      Reflect.deleteProperty(globalThis, "chrome");
+    }
+  });
+
+  it("runs the visible refresh action and reports a completed connection check", async () => {
+    const app = appWithState();
+    let refreshCalls = 0;
+    Object.assign(app as unknown as Record<string, unknown>, {
+      refresh: async () => { refreshCalls += 1; },
+    });
+    const root = (app as unknown as { root: HTMLElement }).root;
+    document.body.append(root);
+    try {
+      (app as unknown as { render: () => void }).render();
+      (root.querySelector("#refresh") as HTMLButtonElement).click();
+      await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0));
+      expect(refreshCalls).toBe(1);
+      expect(root.querySelector("#app-feedback")?.textContent).toContain("已重新检测当前页面的连接和 Frame 状态");
+      expect((root.querySelector("#refresh") as HTMLButtonElement).disabled).toBe(false);
+    } finally {
+      root.remove();
+    }
+  });
 });

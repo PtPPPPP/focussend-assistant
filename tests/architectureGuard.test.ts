@@ -47,6 +47,12 @@ describe("architecture boundaries", () => {
     expect(read("focussend/targetSession.ts")).toContain("HTMLElement");
   });
 
+  it("keeps text placement results in the direct shape consumed by the side panel", () => {
+    const contentScript = read("content/focussendContentScript.ts");
+    expect(contentScript).toContain("respond(sendResponse, placement);");
+    expect(contentScript).not.toContain("accepted: placement.success");
+  });
+
   it("keeps frame routing exclusively in the background", () => {
     const sidePanel = read("sidepanel/App.ts");
     const contentScript = read("content/focussendContentScript.ts");

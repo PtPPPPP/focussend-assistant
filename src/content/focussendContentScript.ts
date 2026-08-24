@@ -289,7 +289,7 @@ async function handleMessage(message: RuntimeMessage, sendResponse: (response: R
             noCrossWrite: observation.otherEditorsUnchanged,
             strategy: observation.result.strategy,
           };
-          respond(sendResponse, { accepted: placement.success, placement });
+          respond(sendResponse, placement);
         } catch (error) {
           const appError = toAppError(error, "Froala 写入失败。", "FROALA_WRITE_FAILED");
           sendResponse({ ok: false, error: appError });
