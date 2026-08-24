@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AssistantApp } from "../src/sidepanel/App";
 import { DEFAULT_EMAIL_STYLE_PRESET } from "../src/config/emailStylePreset";
 import { DEFAULT_FOCUSSEND_SELECTORS } from "../src/config/focussendSelectors";
-import { createLayoutSession, selectChunk } from "../src/focussend/layoutSession";
+import { createLayoutSession, selectChunk, setChunkPlacementState } from "../src/focussend/layoutSession";
 import type { ParsedArticle, StoredState } from "../src/shared/types";
 
 function article(blocks: ParsedArticle["blocks"]): ParsedArticle {
@@ -89,5 +89,46 @@ describe("free layout UX", () => {
     expect(cards[0]?.classList.contains("is-selected")).toBe(false);
     expect(cards[1]?.classList.contains("is-selected")).toBe(true);
     expect(cards[1]?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps the side panel scroll and focused placement button when picker mode starts", () => {
+    const source = article([{ id: "text-1", type: "paragraph", text: "正文", enabled: true }]);
+    const app = appWithState(source);
+    const state = (app as unknown as { state: StoredState }).state;
+    Object.assign(app as unknown as Record<string, unknown>, {
+      state: { ...state, article: source },
+      activeUrl: "https://main.focussend.com/",
+      health: { expectedContext: "focussend", connected: true, frames: [] },
+    });
+    const root = (app as unknown as { root: HTMLElement }).root;
+    document.body.append(root);
+    try {
+      (app as unknown as { render: () => void }).render();
+      const list = root.querySelector<HTMLElement>(".chunk-list");
+      const details = root.querySelector<HTMLDetailsElement>(".advanced-panel");
+      const placeButton = root.querySelector<HTMLButtonElement>("#place-selected-chunk");
+      expect(list).toBeTruthy();
+      expect(details).toBeTruthy();
+      expect(placeButton).toBeTruthy();
+      list!.scrollTop = 160;
+      details!.open = true;
+      placeButton!.focus();
+
+      const nextState = (app as unknown as { state: StoredState }).state;
+      nextState.layoutSession = setChunkPlacementState(nextState.layoutSession!, nextState.layoutSession!.selectedChunkId!, "placing");
+      Object.assign(app as unknown as Record<string, unknown>, { pickingTextTarget: true });
+      (app as unknown as { updatePlacementWorkspace: () => void }).updatePlacementWorkspace();
+
+      expect(root.querySelector(".chunk-list")).toBe(list);
+      expect(root.querySelector<HTMLElement>(".chunk-list")?.scrollTop).toBe(160);
+      expect(root.querySelector<HTMLDetailsElement>(".advanced-panel")?.open).toBe(true);
+      expect(root.querySelector("#place-selected-chunk")).toBe(placeButton);
+      expect(document.activeElement).toBe(placeButton);
+      expect(placeButton?.disabled).toBe(false);
+      expect(placeButton?.textContent).toBe("正在选择位置…");
+      expect(root.querySelector("#placement-notices")?.textContent).toContain("正在为所选内容块选择 Focussend 位置");
+    } finally {
+      root.remove();
+    }
   });
 });

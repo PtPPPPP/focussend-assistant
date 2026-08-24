@@ -181,14 +181,18 @@ export class AssistantApp {
     const placedCount = session.chunks.filter((chunk) => getChunkState(session, chunk.id).status === "placed").length;
     const visibleChunks = session.chunks.filter((chunk) => this.matchesChunkFilter(chunk, getChunkState(session, chunk.id).status));
     const selected = getChunk(session, session.selectedChunkId);
-    const pending = this.pendingTextTarget ? `<div class="notice notice-warn inline-notice">${escapeHtml(this.pendingTextTarget.message)}<button id="reselect-selected-text" class="secondary">重新选择</button></div>` : "";
-    const lockNotice = this.targetLocked || this.pickingTextTarget ? `<div class="notice inline-notice">正在为所选内容块选择 Focussend 位置。<button id="cancel-placement" class="secondary">取消放置</button></div>` : "";
     return `<section class="card task-card"><div class="section-title"><div><div class="eyebrow">自由排版</div><h2>选择内容块</h2></div><span>${placedCount}/${session.chunks.length} 已放置</span></div>
       <div class="progress"><div style="width:${session.chunks.length ? Math.round((placedCount / session.chunks.length) * 100) : 0}%"></div></div>
       <div class="chunk-filters">${this.renderChunkFilter("all", "全部")}${this.renderChunkFilter("unplaced", "未放置")}${this.renderChunkFilter("placed", "已放置")}${this.renderChunkFilter("text", "文字")}${this.renderChunkFilter("image", "图片")}</div>
       <div class="chunk-list">${visibleChunks.map((chunk) => this.renderChunkCard(chunk, session)).join("") || "<p class=\"empty\">当前筛选没有内容块。</p>"}</div>
       <div id="selected-chunk-panel">${selected ? this.renderSelectedChunk(selected, session) : `<p class="empty">点击上面的任意内容块查看详情。</p>`}</div>
-      ${lockNotice}${pending}</section>`;
+      <div id="placement-notices">${this.renderPlacementNotices()}</div></section>`;
+  }
+
+  private renderPlacementNotices(): string {
+    const pending = this.pendingTextTarget ? `<div class="notice notice-warn inline-notice">${escapeHtml(this.pendingTextTarget.message)}<button id="reselect-selected-text" class="secondary">重新选择</button></div>` : "";
+    const lockNotice = this.targetLocked || this.pickingTextTarget ? `<div class="notice inline-notice">正在为所选内容块选择 Focussend 位置。<button id="cancel-placement" class="secondary">取消放置</button></div>` : "";
+    return `${lockNotice}${pending}`;
   }
 
   private sessionFor(article: ParsedArticle): LayoutSession {
@@ -220,14 +224,14 @@ export class AssistantApp {
       const image = chunk.imageBlock;
       const source = safeHttpUrl(image.src ?? "");
       const context = [image.previousText, image.alt || image.caption, image.nextText].filter(Boolean).join(" → ");
-      return `<div class="selected-chunk" data-selected-chunk-id="${escapeHtml(chunk.id)}"><div class="section-title"><h3>图片详情</h3><span class="chunk-status chunk-status-${state.status}">${this.chunkStatusLabel(state.status)}</span></div>${source ? `<img class="selected-image-preview" src="${escapeHtml(source)}" alt="${escapeHtml(image.alt || "图片预览")}" />` : ""}<p>${escapeHtml(context || "未提供图片说明")}</p><small>来源：${escapeHtml(source || image.src || "未提供 URL")}</small><div class="button-row"><button data-selected-image-action="copy">复制 URL</button><button data-selected-image-action="download" class="secondary">下载图片</button><button id="mark-selected-placed" class="secondary">标记为已放置</button><button id="skip-selected-chunk" class="text-button">标记跳过</button></div></div>`;
+      return `<div class="selected-chunk" data-selected-chunk-id="${escapeHtml(chunk.id)}"><div class="section-title"><h3>图片详情</h3><span data-selected-chunk-status class="chunk-status chunk-status-${state.status}">${this.chunkStatusLabel(state.status)}</span></div>${source ? `<img class="selected-image-preview" src="${escapeHtml(source)}" alt="${escapeHtml(image.alt || "图片预览")}" />` : ""}<p>${escapeHtml(context || "未提供图片说明")}</p><small>来源：${escapeHtml(source || image.src || "未提供 URL")}</small><div class="button-row"><button data-selected-image-action="copy">复制 URL</button><button data-selected-image-action="download" class="secondary">下载图片</button><button id="mark-selected-placed" class="secondary">标记为已放置</button><button id="skip-selected-chunk" class="text-button">标记跳过</button></div></div>`;
     }
     const paragraphCount = chunk.blocks.filter((block) => block.type === "paragraph").length;
     const headingCount = chunk.blocks.filter((block) => block.type === "heading").length;
     const boldCount = (chunk.html.match(/<(?:strong|b)\b/gi) ?? []).length;
     const linkCount = (chunk.html.match(/<a\b/gi) ?? []).length;
-    const placeLabel = state.status === "placed" ? "再次放置" : "放置到 Focussend";
-    return `<div class="selected-chunk" data-selected-chunk-id="${escapeHtml(chunk.id)}"><div class="section-title"><h3>${chunk.type === "title" ? "标题内容" : "文字内容"}</h3><span class="chunk-status chunk-status-${state.status}">${this.chunkStatusLabel(state.status)}</span></div><div class="selected-text-preview">${escapeHtml(chunk.text)}</div><p class="chunk-stats">${paragraphCount} 个段落 · ${headingCount} 个小标题 · ${boldCount} 个加粗 · ${linkCount} 个链接 · ${chunk.text.length} 个字符</p><div class="button-row"><button id="place-selected-chunk" class="primary-action" ${this.health?.connected && !this.targetLocked ? "" : "disabled"}>${placeLabel}</button><button id="copy-selected-text" class="secondary">复制纯文本</button><button id="skip-selected-chunk" class="text-button">标记跳过</button></div></div>`;
+    const placeLabel = this.pickingTextTarget ? "正在选择位置…" : state.status === "placed" ? "再次放置" : "放置到 Focussend";
+    return `<div class="selected-chunk" data-selected-chunk-id="${escapeHtml(chunk.id)}"><div class="section-title"><h3>${chunk.type === "title" ? "标题内容" : "文字内容"}</h3><span data-selected-chunk-status class="chunk-status chunk-status-${state.status}">${this.chunkStatusLabel(state.status)}</span></div><div class="selected-text-preview">${escapeHtml(chunk.text)}</div><p class="chunk-stats">${paragraphCount} 个段落 · ${headingCount} 个小标题 · ${boldCount} 个加粗 · ${linkCount} 个链接 · ${chunk.text.length} 个字符</p><div class="button-row"><button id="place-selected-chunk" data-placement-action="place" class="primary-action" ${this.health?.connected && !this.targetLocked ? "" : "disabled"}>${placeLabel}</button><button id="copy-selected-text" class="secondary">复制纯文本</button><button id="skip-selected-chunk" class="text-button">标记跳过</button></div></div>`;
   }
 
   private chunkStatusLabel(status: ChunkPlacementStatus): string {
@@ -382,6 +386,44 @@ export class AssistantApp {
     this.bindSelectedChunkEvents(panel);
   }
 
+  private updatePlacementWorkspace(): void {
+    if (!this.state.article) return;
+    const session = this.sessionFor(this.state.article);
+    const selected = getChunk(session, session.selectedChunkId);
+    const panel = this.root.querySelector<HTMLElement>("#selected-chunk-panel");
+    const currentPanel = panel?.querySelector<HTMLElement>("[data-selected-chunk-id]");
+    if (panel && currentPanel?.dataset.selectedChunkId === selected?.id) {
+      const state = selected ? getChunkState(session, selected.id) : null;
+      const badge = panel.querySelector<HTMLElement>("[data-selected-chunk-status]");
+      if (badge && state) {
+        badge.className = `chunk-status chunk-status-${state.status}`;
+        badge.textContent = this.chunkStatusLabel(state.status);
+      }
+      const placeButton = panel.querySelector<HTMLButtonElement>("[data-placement-action='place']");
+      if (placeButton) {
+        placeButton.disabled = !this.health?.connected || this.targetLocked;
+        placeButton.textContent = this.pickingTextTarget ? "正在选择位置…" : state?.status === "placed" ? "再次放置" : "放置到 Focussend";
+      }
+    } else if (panel) {
+      panel.innerHTML = selected
+        ? this.renderSelectedChunk(selected, session)
+        : `<p class="empty">点击上面的任意内容块查看详情。</p>`;
+      this.bindSelectedChunkEvents(panel);
+    }
+    const notices = this.root.querySelector<HTMLElement>("#placement-notices");
+    if (notices) {
+      notices.innerHTML = this.renderPlacementNotices();
+      this.bindSelectedChunkEvents(notices);
+    }
+    this.root.querySelectorAll<HTMLElement>("[data-chunk-select]").forEach((element) => {
+      const state = getChunkState(session, element.dataset.chunkSelect ?? "");
+      const badge = element.querySelector<HTMLElement>(".chunk-status");
+      if (!badge) return;
+      badge.className = `chunk-status chunk-status-${state.status}`;
+      badge.textContent = this.chunkStatusLabel(state.status);
+    });
+  }
+
   private bindSelectedChunkEvents(scope: ParentNode): void {
     scope.querySelector("#place-selected-chunk")?.addEventListener("click", () => void this.placeSelectedChunk());
     scope.querySelector("#reselect-selected-text")?.addEventListener("click", () => void this.placeSelectedChunk());
@@ -395,6 +437,10 @@ export class AssistantApp {
 
   private async placeSelectedChunk(): Promise<void> {
     if (!this.state.article) return this.showError("还没有采集文章。");
+    if (this.pickingTextTarget) {
+      this.setFeedback({ kind: "warning", message: "已经进入位置选择模式，请直接点击 Focussend 中的文字编辑区域，或点击“取消放置”。" });
+      return;
+    }
     const session = this.sessionFor(this.state.article);
     const chunk = getChunk(session, session.selectedChunkId);
     if (!chunk) return this.showError("请先选择一个内容块。");
@@ -641,7 +687,7 @@ export class AssistantApp {
   }
 
   private async startSmokeTest(): Promise<void> {
-    if (this.targetLocked) return;
+    if (this.targetLocked || this.pickingTextTarget) return;
     if (!this.currentTab?.id || !await this.ensureFocussendConnection()) return;
     this.smokeTestPending = true;
     this.targetTestOutput = null;
@@ -703,7 +749,7 @@ export class AssistantApp {
       return this.showError(this.responseError(response.error, "无法启动文字位置选择器。"));
     }
     this.pickingTextTarget = true;
-    this.render();
+    this.updatePlacementWorkspace();
   }
 
   private async stopTextTargetPicker(): Promise<void> {
