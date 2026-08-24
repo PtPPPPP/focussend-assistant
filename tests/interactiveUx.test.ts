@@ -168,6 +168,35 @@ describe("free layout UX", () => {
     }
   });
 
+  it("re-enables the placement button when a placement flow releases its temporary lock", () => {
+    const source = article([{ id: "text-1", type: "paragraph", text: "正文", enabled: true }]);
+    const app = appWithState(source);
+    const state = (app as unknown as { state: StoredState }).state;
+    Object.assign(app as unknown as Record<string, unknown>, {
+      state: { ...state, article: source },
+      activeUrl: "https://main.focussend.com/",
+      health: { expectedContext: "focussend", connected: true, frames: [] },
+      targetLocked: true,
+      placementChunkId: "text-chunk-1",
+    });
+    const root = (app as unknown as { root: HTMLElement }).root;
+    document.body.append(root);
+    try {
+      (app as unknown as { render: () => void }).render();
+      const placeButton = root.querySelector<HTMLButtonElement>("#place-selected-chunk");
+      expect(placeButton?.disabled).toBe(true);
+
+      Object.assign(app as unknown as Record<string, unknown>, { targetLocked: false, placementChunkId: null, pickingTextTarget: false });
+      (app as unknown as { updatePlacementWorkspace: () => void }).updatePlacementWorkspace();
+
+      expect(root.querySelector("#place-selected-chunk")).toBe(placeButton);
+      expect(placeButton?.disabled).toBe(false);
+      expect(placeButton?.textContent).toBe("放置到 Focussend");
+    } finally {
+      root.remove();
+    }
+  });
+
   it("keeps the side panel scroll and details state when route logs update", () => {
     const source = article([{ id: "text-1", type: "paragraph", text: "正文", enabled: true }]);
     const app = appWithState(source);

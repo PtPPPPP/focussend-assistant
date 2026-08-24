@@ -824,7 +824,8 @@ export class AssistantApp {
     this.pickingTextTarget = false;
     if (this.textTarget?.targetId !== target.targetId) {
       this.targetLocked = false;
-      this.render();
+      this.placementChunkId = null;
+      this.updatePlacementWorkspace();
       return;
     }
     const response = await placeTextChunk({
@@ -843,7 +844,11 @@ export class AssistantApp {
     this.targetLocked = false;
     await setTextTargetPicker(tabId, "clear", this.pickerSessionId ?? undefined);
     this.pickerSessionId = null;
-    if (!current) return;
+    if (!current) {
+      this.placementChunkId = null;
+      this.updatePlacementWorkspace();
+      return;
+    }
     if (!response.ok) {
       const error = this.responseError(response.error, "文字写入失败，请重新选择位置。");
       this.pendingTextTarget = { pickerSessionId, message: error };
