@@ -48,9 +48,12 @@ describe("free layout UX", () => {
   it("renders one-click download for all collected article images", () => {
     const source = article([]);
     source.images = [{ id: "image-1", index: 1, src: "https://example.com/image.png", alt: "图片", caption: "", previousText: "", nextText: "", handled: false, filename: "01-image.png" }];
-    const images = (appWithState() as unknown as { renderImages: (article: ParsedArticle) => string }).renderImages(source);
-    expect(images).toContain("一键下载全部图片");
-    expect(images).toContain('id="download-all-images"');
+    const app = appWithState();
+    const downloadCard = (app as unknown as { renderImageDownloadCard: (article: ParsedArticle) => string }).renderImageDownloadCard(source);
+    const imageDetails = (app as unknown as { renderImages: (article: ParsedArticle) => string }).renderImages(source);
+    expect(downloadCard).toContain("一键下载全部图片");
+    expect(downloadCard).toContain('id="download-all-images"');
+    expect(imageDetails).not.toContain('id="download-all-images"');
   });
 
   it("does not expose the removed auto-fill workflow", () => {

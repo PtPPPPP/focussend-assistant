@@ -1,6 +1,30 @@
 import type { EditorContext, EmailStyle, FocussendSelectorConfig, RichTextPayload, RichTextVerificationResult, RichTextWriteResult } from "../shared/types";
+import { parseRichTextDocument } from "../shared/richText";
 import { dispatchInputEvents, focusWithoutScroll, isHTMLElement, isTextInput, queryFirst, readElementText, stableSelector } from "../utils/dom";
 import { normalizeText } from "../utils/text";
+
+const FONT_SIZE_BLOCK_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "div"]);
+
+export function withPersistentFontSize(payload: RichTextPayload, fontSize: string, ownerDocument: Document = document): RichTextPayload {
+  const template = ownerDocument.createElement("template");
+  template.innerHTML = payload.html;
+  for (const element of [...template.content.querySelectorAll<HTMLElement>("*")]) {
+    element.style.removeProperty("font-size");
+    if (!element.getAttribute("style")?.trim()) element.removeAttribute("style");
+  }
+  const topLevelElements = [...template.content.children] as HTMLElement[];
+  const hasBlockElement = topLevelElements.some((element) => FONT_SIZE_BLOCK_TAGS.has(element.tagName.toLowerCase()));
+  if (!hasBlockElement) {
+    const wrapper = ownerDocument.createElement("p");
+    while (template.content.firstChild) wrapper.append(template.content.firstChild);
+    wrapper.style.fontSize = fontSize;
+    template.content.append(wrapper);
+  } else {
+    for (const element of topLevelElements) element.style.fontSize = fontSize;
+  }
+  const html = template.innerHTML.trim();
+  return { ...payload, html, document: parseRichTextDocument(html, ownerDocument) };
+}
 
 export function detectEditorContext(element: HTMLElement): EditorContext {
   const container = element.closest(".ql-editor,.tox-edit-area,.ck-editor,.ProseMirror,[data-slate-editor],.w-e-text-container,.ueditor") ?? element;
@@ -160,32 +184,33 @@ function replayToolbar(element: HTMLElement, payload: RichTextPayload, config: F
 
 export async function writeRichTextToExactTarget(element: HTMLElement, payload: RichTextPayload, config: FocussendSelectorConfig, style?: EmailStyle): Promise<RichTextWriteResult> {
   const before = { html: element.innerHTML, text: readElementText(element) };
+  const effectivePayload = style ? withPersistentFontSize(payload, style.fontSize, element.ownerDocument) : payload;
   if (style) applyStyle(element, style);
   const context = detectEditorContext(element);
   let strategy = "PlainTextFallback";
   if (context.supportsHtml) {
     try {
-      insertHtmlWithRange(element, payload.html);
+      insertHtmlWithRange(element, effectivePayload.html);
       strategy = isFocussendFroalaEditable(element) ? "FroalaWriteStrategy" : "RangeInsertHTML";
     } catch {
-      if (insertHtmlWithCommand(element, payload.html)) strategy = "ExecCommandInsertHTML";
-      else if (isTextInput(element)) writeInput(element, payload.text);
+      if (insertHtmlWithCommand(element, effectivePayload.html)) strategy = "ExecCommandInsertHTML";
+      else if (isTextInput(element)) writeInput(element, effectivePayload.text);
     }
-  } else if (isTextInput(element)) writeInput(element, payload.text);
+  } else if (isTextInput(element)) writeInput(element, effectivePayload.text);
   else throw new Error("模块没有可识别的编辑区域。");
-  let verification = verifyRichText(element, payload, before);
-  if (!verification.textMatched && context.supportsHtml && insertHtmlWithCommand(element, payload.html)) {
+  let verification = verifyRichText(element, effectivePayload, before);
+  if (!verification.textMatched && context.supportsHtml && insertHtmlWithCommand(element, effectivePayload.html)) {
     strategy = "ExecCommandInsertHTML";
-    verification = verifyRichText(element, payload, before);
+    verification = verifyRichText(element, effectivePayload, before);
   }
   if (!verification.boldMatched || !verification.colorMatched || !verification.italicMatched || !verification.underlineMatched || !verification.linkMatched) {
-    if (replayToolbar(element, payload, config)) {
+    if (replayToolbar(element, effectivePayload, config)) {
       strategy = "ToolbarReplayStrategy";
-      verification = verifyRichText(element, payload, before);
+      verification = verifyRichText(element, effectivePayload, before);
     }
   }
   const richTextPreserved = verification.exactTarget && verification.contentChanged && verification.textMatched && verification.boldMatched && verification.colorMatched && verification.italicMatched && verification.underlineMatched && verification.linkMatched;
-  return { strategy, htmlInserted: payload.html, htmlImmediatelyAfterInput: element.innerHTML, richTextPreserved, verification };
+  return { strategy, htmlInserted: effectivePayload.html, htmlImmediatelyAfterInput: element.innerHTML, richTextPreserved, verification };
 }
 
 export function applyStyle(element: HTMLElement, style: EmailStyle): void {

@@ -52,6 +52,7 @@ The chunker is the current production text-module model. The older standalone `A
 - chunk filters and chunk selection;
 - Focussend target picker and current selection;
 - image download feedback;
+- a primary one-click image download card outside advanced diagnostics;
 - diagnostics and logs.
 
 Selecting a content chunk only updates:

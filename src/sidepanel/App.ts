@@ -143,6 +143,7 @@ export class AssistantApp {
       ${this.renderConnectionStatus(qd, focussend)}
       <div id="app-feedback">${this.renderFeedback()}</div>
       ${this.renderArticleHome(article, qd, focussend)}
+      ${article ? this.renderImageDownloadCard(article) : ""}
       ${this.renderTaskWorkspace(article, focussend)}
       ${this.renderAdvancedSettings(article, qd, focussend)}
     `;
@@ -334,9 +335,13 @@ export class AssistantApp {
 
   private renderImages(article?: ParsedArticle): string {
     if (!article) return "";
+    return `<section class="card"><div class="section-title"><h2>图片详情</h2><span>${article.images.length} 张</span></div><div class="images">${article.images.map((image) => `<article class="image-item ${image.handled ? "handled" : ""}" data-image-id="${escapeHtml(image.id)}"><img src="${escapeHtml(safeHttpUrl(image.src))}" alt="${escapeHtml(image.alt)}" loading="lazy"/><div class="image-meta"><strong>图片 ${String(image.index).padStart(2, "0")} ${image.handled ? "· 已处理" : ""}</strong><small>${escapeHtml(image.alt || "无 alt")}</small><small>前：${escapeHtml(image.previousText || "无")}</small><small>后：${escapeHtml(image.nextText || "无")}</small><div class="button-row"><button class="mini" data-image-action="copy">复制 URL</button><button class="mini" data-image-action="download">下载</button><button class="mini" data-image-action="handled">${image.handled ? "取消标记" : "标记已处理"}</button></div></div></article>`).join("")}</div></section>`;
+  }
+
+  private renderImageDownloadCard(article: ParsedArticle): string {
     const disabled = article.images.length === 0 || this.batchImageDownloadPending ? "disabled" : "";
     const label = this.batchImageDownloadPending ? "正在下载…" : "一键下载全部图片";
-    return `<section class="card"><div class="section-title"><h2>图片清单</h2><span>${article.images.length} 张</span></div><div class="button-row"><button id="download-all-images" class="secondary" ${disabled}>${label}</button></div>${this.batchImageDownloadStatus ? `<p class="empty">${escapeHtml(this.batchImageDownloadStatus)}</p>` : ""}<div class="images">${article.images.map((image) => `<article class="image-item ${image.handled ? "handled" : ""}" data-image-id="${escapeHtml(image.id)}"><img src="${escapeHtml(safeHttpUrl(image.src))}" alt="${escapeHtml(image.alt)}" loading="lazy"/><div class="image-meta"><strong>图片 ${String(image.index).padStart(2, "0")} ${image.handled ? "· 已处理" : ""}</strong><small>${escapeHtml(image.alt || "无 alt")}</small><small>前：${escapeHtml(image.previousText || "无")}</small><small>后：${escapeHtml(image.nextText || "无")}</small><div class="button-row"><button class="mini" data-image-action="copy">复制 URL</button><button class="mini" data-image-action="download">下载</button><button class="mini" data-image-action="handled">${image.handled ? "取消标记" : "标记已处理"}</button></div></div></article>`).join("")}</div></section>`;
+    return `<section class="card image-download-card"><div class="section-title"><div><div class="eyebrow">正文图片</div><h2>下载文章图片</h2></div><span>${article.images.length} 张</span></div><p class="empty">按正文顺序下载到文章标题文件夹，文件名为 01、02、03…</p><div class="button-row article-actions"><button id="download-all-images" class="primary-action" ${disabled}>${label}</button></div>${this.batchImageDownloadStatus ? `<p class="empty">${escapeHtml(this.batchImageDownloadStatus)}</p>` : ""}</section>`;
   }
 
   private renderLogs(): string {

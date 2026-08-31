@@ -5,8 +5,9 @@ import { JSDOM } from "jsdom";
 import { qdChinaAdapter } from "../src/sites/qdChinaAdapter";
 import { buildRichTextPayload, createFormatPipelineDiagnostics, parseRichTextDocument, sanitizeRichTextHtml } from "../src/shared/richText";
 import { loadStoredState, resetStoredStateForTests, saveStoredState } from "../src/shared/storage";
-import { verifyRichText, writeRichTextToExactTarget } from "../src/focussend/moduleWriter";
+import { verifyRichText, withPersistentFontSize, writeRichTextToExactTarget } from "../src/focussend/moduleWriter";
 import { DEFAULT_FOCUSSEND_SELECTORS } from "../src/config/focussendSelectors";
+import { DEFAULT_EMAIL_STYLE_PRESET } from "../src/config/emailStylePreset";
 
 function fixture(name: string): string { return readFileSync(resolve(__dirname, "fixtures", name), "utf8"); }
 
@@ -60,6 +61,30 @@ describe("rich text pipeline", () => {
     expect(result.verification.textMatched).toBe(true);
     expect(editable.querySelectorAll("p")).toHaveLength(2);
     expect(editable.querySelector("p")?.getAttribute("style")).toBe("text-indent:2em");
+  });
+
+  it("将正文 12px 写入最终 HTML，并移除会覆盖它的旧局部字号", async () => {
+    const dom = new JSDOM(fixture("focussend-rich-editor.html"), { url: "https://main.focussend.com/editor" });
+    const editable = dom.window.document.querySelector<HTMLElement>(".fr-element.fr-view") as HTMLElement;
+    const payload = buildRichTextPayload({ id: "font", type: "paragraph", text: "红色加粗正文", html: '<p><span style="font-size:18px;color:#c00000"><strong>红色加粗正文</strong></span></p>', enabled: true }, dom.window.document);
+    const result = await writeRichTextToExactTarget(editable, payload, DEFAULT_FOCUSSEND_SELECTORS, DEFAULT_EMAIL_STYLE_PRESET.text);
+    const savedHtml = editable.innerHTML;
+    const reloaded = dom.window.document.createElement("div");
+    reloaded.innerHTML = savedHtml;
+    expect(result.htmlInserted).toContain("font-size: 12px");
+    expect(reloaded.querySelector<HTMLElement>("p")?.style.fontSize).toBe("12px");
+    expect(reloaded.querySelector<HTMLElement>("span")?.style.fontSize).toBe("");
+    expect(reloaded.querySelector<HTMLElement>("span")?.style.color).toBe("rgb(192, 0, 0)");
+    expect(reloaded.querySelector("strong")?.textContent).toBe("红色加粗正文");
+  });
+
+  it("将没有块级标签的标题包装为持久化的 24px 段落", () => {
+    const dom = new JSDOM("<!doctype html><body></body>");
+    const payload = buildRichTextPayload({ id: "title", type: "title", text: "文章标题", html: "文章标题", enabled: true }, dom.window.document);
+    const styled = withPersistentFontSize(payload, DEFAULT_EMAIL_STYLE_PRESET.title.fontSize, dom.window.document);
+    const template = dom.window.document.createElement("template");
+    template.innerHTML = styled.html;
+    expect(template.content.querySelector<HTMLElement>("p")?.style.fontSize).toBe("24px");
   });
 
   it("storage roundtrip 和格式链路诊断不丢失 html", async () => {
