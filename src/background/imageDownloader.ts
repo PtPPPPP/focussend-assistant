@@ -7,11 +7,10 @@ import type {
   ManagedArticleDownloads,
 } from "../shared/types";
 
-type DownloadOptions = chrome.downloads.DownloadOptions;
-export type DownloadStarter = (options: DownloadOptions) => Promise<number | undefined>;
-
-export interface DownloadCleanupApi {
-  removeFile: (downloadId: number) => Promise<void>;
+export interface DownloadApi {
+  start: (options: chrome.downloads.DownloadOptions) => Promise<number | undefined>;
+  waitForCompletion: (downloadId: number, requestedPath: string) => Promise<string>;
+  removeFile: (downloadId: number, filename: string) => Promise<void>;
   erase: (query: chrome.downloads.DownloadQuery) => Promise<number[]>;
 }
 
@@ -45,22 +44,24 @@ function asDownloadItem(value: unknown): ArticleImageDownloadItem | null {
   return { imageId, url: value.url, filename, relativePath };
 }
 
-export async function downloadImageBatch(values: unknown[], startDownload: DownloadStarter): Promise<BatchImageDownloadReport> {
+export async function downloadImageBatch(values: unknown[], api: Pick<DownloadApi, "start" | "waitForCompletion">): Promise<BatchImageDownloadReport> {
   const report: BatchImageDownloadReport = { total: values.length, started: 0, succeeded: [], failed: [], warnings: [] };
-  for (const value of values) {
+  const results = await Promise.all(values.map(async (value) => {
     const item = asDownloadItem(value);
-    if (!item) {
-      report.failed.push({ filename: "未知图片", message: "下载参数无效。" });
-      continue;
-    }
+    if (!item) return { filename: "未知图片", message: "下载参数无效。" };
     try {
-      const downloadId = await startDownload({ url: item.url, filename: item.relativePath, conflictAction: "overwrite", saveAs: false });
+      const downloadId = await api.start({ url: item.url, filename: item.relativePath, conflictAction: "uniquify", saveAs: false });
       if (typeof downloadId !== "number") throw new Error("浏览器没有创建下载任务。");
       report.started += 1;
-      report.succeeded.push({ imageId: item.imageId, filename: item.relativePath, downloadId });
+      const filename = await api.waitForCompletion(downloadId, item.relativePath);
+      return { imageId: item.imageId, filename, downloadId };
     } catch (error) {
-      report.failed.push({ filename: item.relativePath, message: error instanceof Error ? error.message : String(error) });
+      return { filename: item.relativePath, message: error instanceof Error ? error.message : String(error) };
     }
+  }));
+  for (const result of results) {
+    if (result.downloadId !== undefined) report.succeeded.push(result);
+    else report.failed.push(result);
   }
   return report;
 }
@@ -79,7 +80,7 @@ function cleanupFilesForScope(
 
 async function removeManagedFiles(
   files: ManagedArticleDownloadFile[],
-  api: DownloadCleanupApi,
+  api: DownloadApi,
 ): Promise<string[]> {
   const warnings: string[] = [];
   for (const file of files) {
@@ -88,9 +89,10 @@ async function removeManagedFiles(
       continue;
     }
     try {
-      await api.removeFile(file.downloadId);
+      await api.removeFile(file.downloadId, file.filename);
     } catch (error) {
       warnings.push(`旧文件 ${file.filename} 删除失败：${error instanceof Error ? error.message : String(error)}`);
+      continue;
     }
     try {
       await api.erase({ id: file.downloadId });
@@ -101,41 +103,53 @@ async function removeManagedFiles(
   return warnings;
 }
 
-function mergeManagedRecord(
-  previous: ManagedArticleDownloads | undefined,
-  plan: ArticleImageDownloadPlan,
-  report: BatchImageDownloadReport,
-  scope: DownloadCleanupScope,
-): ManagedArticleDownloads {
-  const selectedIds = new Set(plan.items.map((item) => item.imageId));
-  const selectedPaths = new Set(plan.items.map((item) => item.relativePath));
-  const retained = scope === "article"
-    ? []
-    : (previous?.files ?? []).filter((file) => !selectedIds.has(file.imageId) && !selectedPaths.has(file.filename));
-  return {
-    articleKey: plan.articleKey,
-    articleTitle: plan.articleTitle,
-    folderName: plan.folderName,
-    files: [...retained, ...report.succeeded.map((item) => ({ imageId: item.imageId, filename: item.filename, downloadId: item.downloadId }))],
-    updatedAt: Date.now(),
-  };
-}
-
-export async function downloadManagedArticleImages(
+async function runManagedDownload(
   plan: ArticleImageDownloadPlan,
   cleanupScope: DownloadCleanupScope,
   store: ManagedDownloadStore,
-  startDownload: DownloadStarter,
-  cleanupApi: DownloadCleanupApi,
+  api: DownloadApi,
 ): Promise<BatchImageDownloadReport> {
-  const records = await store.load();
-  const previous = records.find((record) => record.articleKey === plan.articleKey);
-  const warnings = await removeManagedFiles(cleanupFilesForScope(previous, plan, cleanupScope), cleanupApi);
-  const report = await downloadImageBatch(plan.items, startDownload);
+  const report = await downloadImageBatch(plan.items, api);
   report.failed.push(...plan.skipped.map((item) => ({ filename: item.filename, message: item.message })));
   report.total += plan.skipped.length;
-  report.warnings.push(...warnings);
-  const next = mergeManagedRecord(previous, plan, report, cleanupScope);
-  await store.save([...records.filter((record) => record.articleKey !== plan.articleKey), next]);
+  if (!report.succeeded.length) return report;
+
+  const records = await store.load();
+  const previous = records.find((record) => record.articleKey === plan.articleKey);
+  // Keep the entire previous batch if even one replacement is unconfirmed.
+  const obsolete = report.failed.length ? [] : cleanupFilesForScope(previous, plan, cleanupScope);
+  const obsoleteFiles = new Set(obsolete);
+  const retained = (previous?.files ?? []).filter((file) => !obsoleteFiles.has(file));
+  const next: ManagedArticleDownloads = {
+    articleKey: plan.articleKey,
+    articleTitle: plan.articleTitle,
+    folderName: plan.folderName,
+    files: [...retained, ...report.succeeded],
+    updatedAt: Date.now(),
+  };
+  // Persist first: if storage fails, all old files must remain recoverable.
+  const updated = [...records.filter((record) => record.articleKey !== plan.articleKey), next];
+  await store.save(updated);
+  const tracked = updated.flatMap((record) => record.files);
+  const protectedPaths = new Set(tracked.map((file) => file.filename.toLowerCase()));
+  const protectedIds = new Set(tracked.map((file) => file.downloadId).filter((id) => id !== undefined));
+  const removable = obsolete.filter((file) => !protectedPaths.has(file.filename.toLowerCase())
+    && (file.downloadId === undefined || !protectedIds.has(file.downloadId)));
+  report.warnings.push(...await removeManagedFiles(removable, api));
   return report;
+}
+
+// One service worker owns the shared record list. Keep cleanup in the same queue
+// so a delayed earlier request cannot remove a later request's replacement.
+let downloadQueue: Promise<void> = Promise.resolve();
+
+export function downloadManagedArticleImages(
+  plan: ArticleImageDownloadPlan,
+  cleanupScope: DownloadCleanupScope,
+  store: ManagedDownloadStore,
+  api: DownloadApi,
+): Promise<BatchImageDownloadReport> {
+  const operation = downloadQueue.then(() => runManagedDownload(plan, cleanupScope, store, api));
+  downloadQueue = operation.then(() => undefined, () => undefined);
+  return operation;
 }

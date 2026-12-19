@@ -33,7 +33,7 @@ Open a Chinese news article on [QD China](https://www.qd-china.com/) with a path
 
 The extension keeps the original order. Titles and images stand alone. Consecutive paragraphs with the same alignment form one block. An image or a change in alignment starts a new block. For example, two regular paragraphs followed by an image and a centered caption produce three blocks.
 
-The panel keeps one current article. Before switching articles, open **高级设置与诊断 → 文章与数据** (Advanced settings and diagnostics → Article and data) and click **导出 JSON** (export JSON) to keep a copy. To restore it, use **导入文章 JSON** on the empty home screen or **导入 JSON** in advanced settings when an article is loaded. Use files you exported yourself.
+The panel keeps one current article. Before switching articles, open **高级设置与诊断 → 文章与数据** (Advanced settings and diagnostics → Article and data) and click **导出 JSON** (export JSON) to keep a copy. To restore it, use **导入文章 JSON** on the empty home screen or **导入 JSON** in advanced settings. The extension validates the article, blocks, and image references before replacing the current article. Use files you exported yourself.
 
 ### 2. Place the title and text
 
@@ -58,8 +58,8 @@ Downloads/
 ~~~
 
 - The extension cleans special characters from the folder name, limits it to 100 characters, and uses `未命名推送` for an empty title.
-- **Back up files you want to keep in a separate folder before downloading again.** The extension first tries to delete previously tracked images for the article or, for a single download, just the matching files. Old files may be gone even if the new download fails. Files with the same path may be overwritten.
-- **下载完成** counts download tasks the browser accepted. Check the browser's downloads list to confirm the files were saved, then upload and insert them in Focussend.
+- **If a filename is taken, the browser adds a suffix** such as `01 (1).jpg`. The extension attempts to remove old files for the article or selected image only after all requested downloads finish and their records are saved. Keep permanent copies in another folder.
+- **下载完成** counts only downloads the browser confirms as complete. A failed download, invalid URL, or 60-second timeout leaves the old files in place. A timed-out download may still finish, so check the browser's downloads list before retrying.
 
 ## Troubleshooting
 

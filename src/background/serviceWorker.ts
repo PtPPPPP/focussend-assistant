@@ -1,5 +1,6 @@
 import { assertTargetRouteConnected, FrameRouteRegistry, sendToTargetRoute, type ExactFrameSender } from "./frameRouting";
 import { loadPersistedTargetRoutes, mutatePersistedTargetRoutes, TARGET_ROUTE_TTL_MS } from "./routePersistence";
+import { browserDownloads } from "./downloadStatus";
 import { downloadManagedArticleImages } from "./imageDownloader";
 import { createAppError, toAppError } from "../shared/errors";
 import { loadManagedArticleDownloads, saveManagedArticleDownloads } from "../shared/managedDownloads";
@@ -15,16 +16,6 @@ const routeRegistry = new FrameRouteRegistry();
 const managedDownloadStore = {
   load: loadManagedArticleDownloads,
   save: saveManagedArticleDownloads,
-};
-const downloadCleanupApi = {
-  removeFile: async (downloadId: number): Promise<void> => {
-    if (typeof chrome.downloads.removeFile !== "function") throw new Error("浏览器不支持删除下载文件。");
-    await chrome.downloads.removeFile(downloadId);
-  },
-  erase: async (query: chrome.downloads.DownloadQuery): Promise<number[]> => {
-    if (typeof chrome.downloads.erase !== "function") throw new Error("浏览器不支持清理下载记录。");
-    return chrome.downloads.erase(query);
-  },
 };
 
 const exactFrameSender: ExactFrameSender = async <T>(tabId: number, message: RuntimeMessage, options: { frameId: number }): Promise<T> => {
@@ -370,7 +361,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   }
   if (candidate.type === "DOWNLOAD_IMAGES" && candidate.plan && typeof candidate.plan === "object" && (candidate.cleanupScope === "article" || candidate.cleanupScope === "item")) {
     const request = message as Extract<RuntimeMessage, { type: "DOWNLOAD_IMAGES" }>;
-    void downloadManagedArticleImages(request.plan, request.cleanupScope, managedDownloadStore, (options) => chrome.downloads.download(options), downloadCleanupApi)
+    void downloadManagedArticleImages(request.plan, request.cleanupScope, managedDownloadStore, browserDownloads)
       .then((report) => sendResponse({ ok: true, data: report }))
       .catch((error: unknown) => sendResponse({ ok: false, error: toAppError(error, "批量下载图片失败。", "IMAGE_DOWNLOAD_FAILED") }));
     return true;

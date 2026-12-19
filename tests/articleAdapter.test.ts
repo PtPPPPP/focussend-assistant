@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
+import { isParsedArticle } from "../src/shared/articleImport";
 import { assessArticleQuality, filterArticleTextFromHtml, qdChinaAdapter, resolveImageUrl } from "../src/sites/qdChinaAdapter";
 
 function fixture(name: string): string {
@@ -96,5 +97,22 @@ describe("qdChinaAdapter", () => {
     const article = qdChinaAdapter.extractArticle(dom.window.document);
     const listBlocks = article.blocks.filter((block) => block.listType);
     expect(listBlocks.map((block) => block.listType)).toEqual(["unordered", "unordered", "ordered", "ordered"]);
+  });
+});
+
+describe("article JSON import", () => {
+  it("accepts exported QD articles and rejects malformed metadata or nested content", () => {
+    const article = qdChinaAdapter.extractArticle(newsDocument());
+    expect(isParsedArticle(JSON.parse(JSON.stringify(article)))).toBe(true);
+    expect(isParsedArticle({ version: 1, blocks: [], images: [] })).toBe(false);
+    const block = article.blocks[0]!;
+    const image = article.images[0]!;
+    for (const changes of [
+      { id: "" }, { title: null }, { url: "file:///tmp/article" }, { collectedAt: "invalid" },
+      { blocks: [null] }, { blocks: [block, block] }, { blocks: [{ ...block, type: "unknown" }] },
+      { blocks: [{ ...block, html: 42 }] }, { blocks: [{ ...block, text: {} }] },
+      { images: [null] }, { images: [{ ...image, src: "data:text/html,test" }], blocks: [block] },
+      { images: [{ ...image, handled: 1 }], blocks: [block] }, { images: [] },
+    ]) expect(isParsedArticle({ ...article, ...changes })).toBe(false);
   });
 });

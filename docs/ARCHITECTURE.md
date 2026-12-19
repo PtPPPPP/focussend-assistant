@@ -139,14 +139,11 @@ QD推送图片/<sanitized article title>/01.jpg
 
 The plan keeps article order, uses ASCII numeric filenames, preserves a reliable image extension, and records invalid URLs in `skipped`.
 
-The Side Panel sends the complete plan to the Background. The Background does not regenerate the filename.
+The Side Panel sends the complete plan to the Background. The background requests the planned path with `saveAs: false` and `conflictAction: "uniquify"`. The browser may add a suffix when a file exists.
 
-`src/background/imageDownloader.ts` performs two operations:
+`src/background/imageDownloader.ts` queues requests in the service worker so concurrent requests cannot replace each other's storage updates. Within a request the downloads run concurrently. `src/background/downloadStatus.ts` checks each ID with `chrome.downloads.search` immediately and then once per second for up to 60 seconds. Only completed downloads in the requested folder count as successes. The record uses the actual relative filename.
 
-1. remove previously managed files for the same article or selected image;
-2. start the current download tasks with `saveAs: false` and `conflictAction: "overwrite"`.
-
-Only files recorded in `managedArticleDownloads` can be automatically removed. The browser extension cannot safely delete arbitrary user files, manually moved files, manually renamed files, or files for which Chrome no longer has a download record.
+If any item fails, times out, or is skipped as invalid, the previous files are retained alongside any confirmed successes. A timeout does not cancel a browser download. After a fully successful request, the worker saves the new records before attempting cleanup. It protects paths and IDs still in use, checks extension ownership and the recorded path, then removes obsolete files within the requested scope. Failed removal leaves browser history intact.
 
 ## Storage
 

@@ -70,16 +70,19 @@ describe("image download plan", () => {
   });
 });
 
+const confirmed = async (_id: number, path: string) => path;
+const renamed = async (_id: number, path: string) => path.replace(/\.(\w+)$/, " (1).$1");
+
 describe("background image downloader", () => {
-  it("starts downloads without save dialogs and uses overwrite after cleanup", async () => {
+  it("preserves existing files and waits for confirmation without save dialogs", async () => {
     const startDownload = vi.fn().mockResolvedValue(1);
     const report = await downloadImageBatch([{
       imageId: "image-1",
       url: "https://example.com/a.jpg",
       filename: "01.jpg",
       relativePath: "QD推送图片/文章/01.jpg",
-    }], startDownload);
-    expect(startDownload).toHaveBeenCalledWith({ url: "https://example.com/a.jpg", filename: "QD推送图片/文章/01.jpg", conflictAction: "overwrite", saveAs: false });
+    }], { start: startDownload, waitForCompletion: confirmed });
+    expect(startDownload).toHaveBeenCalledWith({ url: "https://example.com/a.jpg", filename: "QD推送图片/文章/01.jpg", conflictAction: "uniquify", saveAs: false });
     expect(report).toEqual({
       total: 1,
       started: 1,
@@ -95,7 +98,7 @@ describe("background image downloader", () => {
       { imageId: "bad", url: "data:image/png;base64,AA", filename: "bad.png", relativePath: "bad.png" },
       { imageId: "image-1", url: "https://example.com/a.jpg", filename: "01.jpg", relativePath: "QD推送图片/文章/01.jpg" },
       { imageId: "image-2", url: "https://example.com/b.jpg", filename: "02.jpg", relativePath: "QD推送图片/文章/02.jpg" },
-    ], startDownload);
+    ], { start: startDownload, waitForCompletion: confirmed });
     expect(report.total).toBe(3);
     expect(report.started).toBe(1);
     expect(report.succeeded).toHaveLength(1);
@@ -104,7 +107,7 @@ describe("background image downloader", () => {
 });
 
 describe("managed article cleanup", () => {
-  it("removes the previous managed eight files before downloading the new five", async () => {
+  it("cleans up eight managed files only after all five replacements finish", async () => {
     const previous: ManagedArticleDownloads = {
       articleKey: "https://www.qd-china.com/zh/news/detail/1",
       articleTitle: "量子材料 / 新进展",
@@ -120,8 +123,7 @@ describe("managed article cleanup", () => {
       buildImageDownloadPlan(article(5)),
       "article",
       { load: async () => records, save: async (next) => { records = next; } },
-      startDownload,
-      { removeFile, erase },
+      { start: startDownload, waitForCompletion: renamed, removeFile, erase },
     );
     expect(removeFile).toHaveBeenCalledTimes(8);
     expect(erase).toHaveBeenCalledTimes(8);
@@ -149,10 +151,9 @@ describe("managed article cleanup", () => {
       buildImageDownloadPlan(article(), ["image-1"]),
       "item",
       { load: async () => records, save: async (next) => { records = next; } },
-      vi.fn().mockResolvedValue(21),
-      { removeFile, erase },
+      { start: async () => 21, waitForCompletion: renamed, removeFile, erase },
     );
-    expect(removeFile).toHaveBeenCalledWith(11);
+    expect(removeFile).toHaveBeenCalledWith(11, previous.files[0]?.filename);
     expect(records[0]?.files.map((file) => file.imageId)).toEqual(["image-2", "image-1"]);
   });
 
@@ -168,10 +169,90 @@ describe("managed article cleanup", () => {
       buildImageDownloadPlan(article(), ["image-1"]),
       "item",
       { load: async () => records, save: async (next) => { records = next; } },
-      vi.fn().mockResolvedValue(21),
-      { removeFile: vi.fn(), erase: vi.fn() },
+      { start: async () => 21, waitForCompletion: renamed, removeFile: vi.fn(), erase: vi.fn() },
     );
     expect(report.warnings[0]).toContain("没有可用的下载记录");
     expect(report.started).toBe(1);
+  });
+});
+
+describe("download recovery and concurrency", () => {
+  function fixture() {
+    const plan = buildImageDownloadPlan(article());
+    let records: ManagedArticleDownloads[] = [{
+      articleKey: plan.articleKey, folderName: plan.folderName, articleTitle: plan.articleTitle, updatedAt: 1,
+      files: plan.items.map((item, index) => ({ imageId: item.imageId, filename: item.relativePath, downloadId: index + 1 })),
+    }];
+    const store = {
+      load: async () => structuredClone(records),
+      save: vi.fn(async (next: ManagedArticleDownloads[]) => { records = next; }),
+    };
+    let id = 10;
+    const api = {
+      start: vi.fn(async () => ++id),
+      waitForCompletion: vi.fn(renamed),
+      removeFile: vi.fn().mockResolvedValue(undefined),
+      erase: vi.fn().mockResolvedValue([]),
+    };
+    return { plan, store, api };
+  }
+
+  it("retains the previous files and records on startup failure", async () => {
+    const { plan, store, api } = fixture();
+    api.start.mockRejectedValue(new Error("start failed"));
+    const report = await downloadManagedArticleImages(plan, "article", store, api);
+    expect(report.failed).toHaveLength(2);
+    expect(store.save).not.toHaveBeenCalled();
+    expect(api.removeFile).not.toHaveBeenCalled();
+    expect(api.erase).not.toHaveBeenCalled();
+  });
+
+  it("keeps the whole previous batch and records only confirmed replacements after interruption", async () => {
+    const { plan, store, api } = fixture();
+    api.waitForCompletion.mockRejectedValueOnce(new Error("interrupted"));
+    const report = await downloadManagedArticleImages(plan, "article", store, api);
+    expect(report.started).toBe(2);
+    expect(report.succeeded).toHaveLength(1);
+    expect(report.failed[0]?.message).toBe("interrupted");
+    expect(api.removeFile).not.toHaveBeenCalled();
+    const files = (await store.load())[0]!.files;
+    expect(files.map((file) => file.downloadId)).toEqual([1, 2, 12]);
+    expect(files[2]?.filename).toMatch(/02 \(1\).jpg$/);
+  });
+
+  it("never deletes a path reused by a completed download", async () => {
+    const { plan, store, api } = fixture();
+    api.waitForCompletion.mockImplementation(confirmed);
+    await downloadManagedArticleImages(plan, "article", store, api);
+    expect(api.removeFile).not.toHaveBeenCalled();
+    expect(api.erase).not.toHaveBeenCalled();
+  });
+
+  it("keeps both articles across simultaneous requests", async () => {
+    const { plan, store, api } = fixture();
+    const other = buildImageDownloadPlan({ ...article(), title: "第二篇", url: "https://example.org/b" });
+    await Promise.all([other, plan].map((batch) => downloadManagedArticleImages(batch, "article", store, api)));
+    const records = await store.load();
+    expect(records.map((record) => record.articleKey).sort()).toEqual([other.articleKey, plan.articleKey].sort());
+    expect(records.flatMap((record) => record.files.map((file) => file.downloadId)).sort()).toEqual([11, 12, 13, 14]);
+  });
+
+  it("does not clean up on a storage failure and releases the queue for a retry", async () => {
+    const { plan, store, api } = fixture();
+    store.save.mockRejectedValueOnce(new Error("storage full"));
+    await expect(downloadManagedArticleImages(plan, "article", store, api)).rejects.toThrow("storage full");
+    expect(api.removeFile).not.toHaveBeenCalled();
+    await downloadManagedArticleImages(plan, "article", store, api);
+    expect(api.removeFile).toHaveBeenCalledTimes(2);
+    expect(api.removeFile.mock.invocationCallOrder[0]).toBeGreaterThan(api.waitForCompletion.mock.invocationCallOrder[3]!);
+    expect(api.removeFile.mock.invocationCallOrder[0]).toBeGreaterThan(store.save.mock.invocationCallOrder[1]!);
+  });
+
+  it("keeps browser history if file removal fails", async () => {
+    const { plan, store, api } = fixture();
+    api.removeFile.mockRejectedValue(new Error("missing"));
+    const report = await downloadManagedArticleImages(plan, "article", store, api);
+    expect(report.warnings).toHaveLength(2);
+    expect(api.erase).not.toHaveBeenCalled();
   });
 });

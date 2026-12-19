@@ -1,10 +1,10 @@
 /** @vitest-environment jsdom */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AssistantApp } from "../src/sidepanel/App";
 import { DEFAULT_EMAIL_STYLE_PRESET } from "../src/config/emailStylePreset";
 import { DEFAULT_FOCUSSEND_SELECTORS } from "../src/config/focussendSelectors";
 import { createLayoutSession, selectChunk } from "../src/focussend/layoutSession";
-import type { ParsedArticle, StoredState } from "../src/shared/types";
+import type { BatchImageDownloadReport, ParsedArticle, StoredState } from "../src/shared/types";
 
 function article(blocks: ParsedArticle["blocks"]): ParsedArticle {
   return { version: 1, id: "ux-article", title: "UX article", publishedAt: "", url: "https://example.com", collectedAt: new Date().toISOString(), blocks, images: [] };
@@ -284,5 +284,31 @@ describe("free layout UX", () => {
     } finally {
       root.remove();
     }
+  });
+});
+
+describe("side panel import and download feedback", () => {
+  it("opens one shared file input from both import buttons in the empty state", () => {
+    const root = document.createElement("div");
+    const app = new AssistantApp(root);
+    (app as unknown as { render: () => void }).render();
+    const inputs = root.querySelectorAll<HTMLInputElement>("input[type=file]");
+    expect(inputs).toHaveLength(1);
+    const click = vi.spyOn(inputs[0]!, "click").mockImplementation(() => undefined);
+    const buttons = [...root.querySelectorAll("button")].filter((button) => button.textContent?.includes("导入"));
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) button.click();
+    expect(click).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports confirmed downloads instead of started tasks", () => {
+    const app = appWithState() as unknown as { downloadFeedback: (report: BatchImageDownloadReport) => { message: string } };
+    const { message } = app.downloadFeedback({
+      total: 2, started: 2, warnings: [],
+      succeeded: [{ imageId: "one", filename: "01.jpg", downloadId: 1 }],
+      failed: [{ filename: "02.jpg", message: "interrupted" }],
+    });
+    expect(message).toContain("下载完成：1 张");
+    expect(message).toContain("02.jpg：interrupted");
   });
 });

@@ -2,10 +2,11 @@ import { addSelector, DEFAULT_FOCUSSEND_SELECTORS } from "../config/focussendSel
 import { DEFAULT_EMAIL_STYLE_PRESET } from "../config/emailStylePreset";
 import { downloadImages, getActiveTab, getFrameInjectionDiagnostics, getFrameRouteInspector, pingContentScript, placeTextChunk, runRoutedFroalaTest, runRoutedSmokeTest, sendToTab, setTextTargetPicker } from "../shared/messaging";
 import { clearLogs, loadStoredState, saveArticle, saveStoredState } from "../shared/storage";
+import { isParsedArticle } from "../shared/articleImport";
 import { buildImageDownloadPlan } from "../shared/imageDownloads";
 import { logger } from "../shared/logger";
 import { getChunk, selectChunk, syncLayoutSession } from "../focussend/layoutSession";
-import type { ArticleBlock, ContentScriptPing, ExactWriteTargetInfo, ExactWriteTargetPickFailure, FrameInjectionDiagnostic, FrameRouteInspector, LayoutSession, ModuleChunk, ParsedArticle, RuntimeResponse, RuntimeEvent, SelectorPick, StoredState, TextPlacementResult } from "../shared/types";
+import type { ArticleBlock, BatchImageDownloadReport, ContentScriptPing, ExactWriteTargetInfo, ExactWriteTargetPickFailure, FrameInjectionDiagnostic, FrameRouteInspector, LayoutSession, ModuleChunk, ParsedArticle, RuntimeResponse, RuntimeEvent, SelectorPick, StoredState, TextPlacementResult } from "../shared/types";
 import type { AppError } from "../shared/errors";
 import { groupBlocksIntoModuleChunks, moduleChunkStats } from "../focussend/moduleChunker";
 import { isFocussendUrl, isQdChinaNewsDetailUrl } from "../shared/pageSupport";
@@ -41,7 +42,7 @@ interface ContentScriptHealth {
   frames: FrameInjectionDiagnostic[];
 }
 
-type FeedbackKind = "success" | "warning" | "error";
+type FeedbackKind = "info" | "success" | "warning" | "error";
 
 interface Feedback {
   kind: FeedbackKind;
@@ -123,6 +124,10 @@ export class AssistantApp {
     if (!this.refreshGeneration.isCurrent(generation)) return;
     const routeInspector = currentTab?.id ? await getFrameRouteInspector(currentTab.id) : null;
     if (!this.refreshGeneration.isCurrent(generation)) return;
+    if (state.article?.id !== this.state.article?.id || state.article?.url !== this.state.article?.url) {
+      this.batchImageDownloadStatus = null;
+      this.feedback = null;
+    }
     this.state = state;
     this.currentTab = currentTab;
     this.activeUrl = activeUrl;
@@ -192,7 +197,7 @@ export class AssistantApp {
   }
 
   private renderArticleHome(article: ParsedArticle | undefined, qd: boolean, _focussend: boolean): string {
-    if (!article) return `<section class="card article-card article-empty"><div class="eyebrow">第一步</div><h2>先准备一篇文章</h2><p>${qd ? "从当前 QD China 文章页采集内容。" : "请先在 QD China 文章页采集内容。"}</p><div class="button-row"><button id="collect" ${qd ? "" : "disabled"}>采集文章</button><button id="import" class="secondary">导入文章 JSON</button><input id="file-input" type="file" accept="application/json" hidden /></div></section>`;
+    if (!article) return `<section class="card article-card article-empty"><div class="eyebrow">第一步</div><h2>先准备一篇文章</h2><p>${qd ? "从当前 QD China 文章页采集内容。" : "请先在 QD China 文章页采集内容。"}</p><div class="button-row"><button id="collect" ${qd ? "" : "disabled"}>采集文章</button><button data-import-article class="secondary">导入文章 JSON</button></div></section>`;
     const enabled = article.blocks.filter((block) => block.enabled);
     return `<section class="card article-card"><div class="article-card-head"><div><div class="eyebrow">文章</div><h2>${escapeHtml(article.title)}</h2></div><span class="success-mark">✓ 已采集</span></div>
       <p class="article-source">${escapeHtml(article.url)}</p><div class="summary-grid compact-summary"><div><strong>${enabled.filter((block) => block.type !== "image").length}</strong><small>文字块</small></div><div><strong>${article.images.length}</strong><small>图片</small></div><div><strong>${groupBlocksIntoModuleChunks(article.blocks).length}</strong><small>内容块</small></div></div>
@@ -257,7 +262,7 @@ export class AssistantApp {
 
   private renderAdvancedSettings(article: ParsedArticle | undefined, qd: boolean, focussend: boolean): string {
     return `<details class="advanced-panel"><summary>高级设置与诊断</summary><div class="advanced-content">
-      <section class="advanced-section"><h3>文章与数据</h3><div class="button-row"><button id="import" class="secondary">导入 JSON</button><button id="export" class="secondary" ${article ? "" : "disabled"}>导出 JSON</button><button id="debug-article" class="secondary" ${qd ? "" : "disabled"}>正文识别详情</button></div><input id="file-input" type="file" accept="application/json" hidden /><pre id="article-diagnostics" class="output" hidden></pre></section>
+      <section class="advanced-section"><h3>文章与数据</h3><div class="button-row"><button data-import-article class="secondary">导入 JSON</button><button id="export" class="secondary" ${article ? "" : "disabled"}>导出 JSON</button><button id="debug-article" class="secondary" ${qd ? "" : "disabled"}>正文识别详情</button></div><input id="file-input" type="file" accept="application/json" hidden /><pre id="article-diagnostics" class="output" hidden></pre></section>
       <section class="advanced-section"><h3>开发与诊断</h3><div class="button-grid"><button id="diagnose" ${focussend ? "" : "disabled"}>诊断编辑器</button><button id="picker" class="secondary" ${focussend ? "" : "disabled"}>元素拾取</button><button id="modules" class="secondary" ${focussend ? "" : "disabled"}>模块识别</button><button id="test-target-location" class="secondary" ${focussend ? "" : "disabled"}>测试目标定位</button><button id="live-probe" class="secondary" ${focussend ? "" : "disabled"}>运行 Focussend 页面检查</button><button id="smoke-test" class="secondary" ${focussend ? "" : "disabled"}>测试 Focussend 放置链路</button><button id="selectors" class="secondary">选择器配置</button></div><div class="button-row"><button id="pick-rich-target" class="secondary" ${focussend ? "" : "disabled"}>测试文字模块</button><button id="test-rich-text" class="secondary" ${focussend ? "" : "disabled"}>测试 Froala 写入</button><button id="diagnose-format" class="secondary" ${focussend ? "" : "disabled"}>格式链路</button></div><pre id="diagnostics" class="output" hidden></pre><pre class="output target-test-output">${this.targetTestOutput ? escapeHtml(JSON.stringify(this.targetTestOutput, null, 2)) : ""}</pre><h4>Frame Route Inspector</h4><pre id="frame-route-inspector" class="output">${escapeHtml(JSON.stringify(this.routeInspector, null, 2))}</pre></section>
       <section class="advanced-section"><h3>连接详情</h3>${focussend ? this.renderContentScriptHealth() : "<p class=\"empty\">当前页面不是 Focussend。</p>"}</section>
       ${article ? this.renderBlocks(article) : ""}${article ? this.renderModuleChunks(article) : ""}${article ? this.renderImages(article) : ""}${this.renderLogs()}
@@ -357,8 +362,9 @@ export class AssistantApp {
     this.root.querySelector("#collect")?.addEventListener("click", () => void this.collect());
     this.root.querySelector("#recollect")?.addEventListener("click", () => void this.collect());
     this.root.querySelector("#debug-article")?.addEventListener("click", () => void this.debugArticle());
-    this.root.querySelector("#import")?.addEventListener("click", () => this.root.querySelector<HTMLInputElement>("#file-input")?.click());
-    this.root.querySelector<HTMLInputElement>("#file-input")?.addEventListener("change", (event) => void this.importArticle(event));
+    const fileInput = this.root.querySelector<HTMLInputElement>("#file-input");
+    this.root.querySelectorAll("[data-import-article]").forEach((button) => button.addEventListener("click", () => fileInput?.click()));
+    fileInput?.addEventListener("change", (event) => void this.importArticle(event));
     this.root.querySelector("#export")?.addEventListener("click", () => this.exportJson("article.json", this.state.article));
     this.root.querySelector("#diagnose")?.addEventListener("click", () => void this.diagnose());
     this.root.querySelector("#pick-rich-target")?.addEventListener("click", () => void this.pickRichTextTarget());
@@ -507,7 +513,8 @@ export class AssistantApp {
 
   private async downloadAllImages(): Promise<void> {
     if (!this.state.article || this.batchImageDownloadPending) return;
-    const plan = buildImageDownloadPlan(this.state.article);
+    const article = this.state.article;
+    const plan = buildImageDownloadPlan(article);
     if (plan.items.length === 0) {
       this.batchImageDownloadStatus = plan.skipped.length > 0 ? "没有有效的图片下载地址。" : "当前文章没有图片。";
       this.feedback = { kind: "warning", message: this.batchImageDownloadStatus };
@@ -516,10 +523,12 @@ export class AssistantApp {
     }
 
     this.batchImageDownloadPending = true;
-    this.batchImageDownloadStatus = "正在准备 " + plan.items.length + " 个下载任务…";
+    this.feedback = null;
+    this.batchImageDownloadStatus = "正在下载 " + plan.items.length + " 张图片，等待浏览器确认…";
     this.render();
     try {
       const response = await downloadImages(plan, "article");
+      if (this.state.article?.id !== article.id || this.state.article.url !== article.url) return;
       if (!response.ok || !response.data) {
         const message = this.responseError(response.error, "批量下载图片失败，请重试。");
         this.batchImageDownloadStatus = message;
@@ -532,8 +541,8 @@ export class AssistantApp {
         if (feedback.kind === "success") await logger.info(this.batchImageDownloadStatus);
         else await logger.warn(this.batchImageDownloadStatus);
       }
+      this.state.logs = (await loadStoredState()).logs;
     } finally {
-      this.state = await loadStoredState();
       this.batchImageDownloadPending = false;
       this.render();
     }
@@ -546,7 +555,9 @@ export class AssistantApp {
       this.setFeedback({ kind: "error", message: skipped?.message ?? "当前图片没有可下载地址。" });
       return;
     }
+    this.setFeedback({ kind: "info", message: "正在下载图片，等待浏览器确认…" });
     const response = await downloadImages(plan, "item");
+    if (this.state.article?.id !== article.id || this.state.article.url !== article.url) return;
     if (!response.ok || !response.data) {
       this.setFeedback({ kind: "error", message: this.responseError(response.error, "图片下载失败，请重试。") });
       return;
@@ -554,10 +565,10 @@ export class AssistantApp {
     this.setFeedback(this.downloadFeedback(response.data));
   }
 
-  private downloadFeedback(report: { started: number; failed: Array<{ filename: string; message: string }>; warnings: string[] }): Feedback {
-    const lines = ["下载完成：" + report.started + " 张"];
+  private downloadFeedback(report: BatchImageDownloadReport): Feedback {
+    const lines = ["下载完成：" + report.succeeded.length + " 张"];
     if (report.failed.length) {
-      lines.push("失败：" + report.failed.length);
+      lines.push("失败或未确认：" + report.failed.length);
       lines.push(...report.failed.map((failure) => failure.filename + "：" + failure.message));
     }
     if (report.warnings.length) {
@@ -896,7 +907,7 @@ export class AssistantApp {
     if (!file) return;
     try {
       const parsed: unknown = JSON.parse(await file.text());
-      if (!this.isArticle(parsed)) throw new Error("JSON 不是有效的采集文章格式。");
+      if (!isParsedArticle(parsed)) throw new Error("JSON 不是有效的采集文章格式。");
       await saveArticle(parsed);
       await logger.info(`已导入文章：${parsed.title}。`);
       await this.refresh();
@@ -964,5 +975,4 @@ export class AssistantApp {
       && typeof result.noCrossWrite === "boolean"
       && typeof result.strategy === "string";
   }
-  private isArticle(value: unknown): value is ParsedArticle { return Boolean(value && typeof value === "object" && (value as ParsedArticle).version === 1 && Array.isArray((value as ParsedArticle).blocks) && Array.isArray((value as ParsedArticle).images)); }
 }
