@@ -1,215 +1,102 @@
-# QD / Focussend Module Assistant
+# Focussend 排版助手
 
-一个可以本地加载到 Chrome 或 Edge 的 Manifest V3 扩展，用于：
+**简体中文** · [English](README.en.md)
 
-```text
-QD China 文章采集
-→ 按原文顺序生成 ModuleChunk
-→ 在侧边栏选择内容块
-→ 在 Focussend 中选择具体 Froala 编辑区域
-→ 将文字模块写入选中的位置
-```
+在 Chrome 或 Edge 的侧边栏采集 QD China 中文新闻，再把标题和正文逐块放进已有的 Focussend 邮件模板。你可以按模板需要调整放置顺序，图片则按原文顺序预览和下载。
 
-## 当前功能
+**点击目标会替换该文字区域的全部内容。** 首次使用建议在模板副本上试放一段文字。扩展不会自动创建模块、上传或插入图片，也不会替你保存或发送邮件。
 
-- 识别 QD China 中文新闻详情页的标题、发布日期和正文区域。
-- 按正文 DOM 顺序扫描正文图片，过滤 Logo、二维码、占位图和装饰图。
-- 保留正文图片顺序、预览和图片前后文字上下文。
-- 将连续普通文字合并为普通文字模块。
-- 将连续居中文字合并为居中文字模块。
-- 保留有序列表和无序列表；放置到 Focussend 后继续显示编号或项目符号。
-- 普通文字、居中文字和图片按原文顺序形成内容块。
-- 在 Focussend 页面中通过目标拾取器选择具体文字编辑区域。
-- 将文字内容和允许的富文本样式写入 Focussend Froala 编辑器。
-- 对写入后的文字、段落、颜色、加粗和其他格式进行校验。
-- 支持 Focussend iframe，并通过 Background Service Worker 路由到实际选择的 frame。
-- 提供 Content Script 健康检查、正文识别诊断、编辑器诊断和 frame 信息。
-- 支持单张下载和一键下载全部正文图片。
+## 安装
 
-## 页面范围
+准备好 Git、Node.js（推荐 24.x）和 npm。浏览器可使用 Chrome 116 及以上版本，或支持扩展侧边栏的 Microsoft Edge。
 
-QD China：
-
-```text
-https://www.qd-china.com/*
-https://qd-china.com/*
-```
-
-实际采集入口为中文新闻详情页：
-
-```text
-https://www.qd-china.com/zh/news/detail/...
-```
-
-Focussend：
-
-```text
-https://main.focussend.com/*
-https://*.focussend.com/*
-```
-
-Focussend Content Script 配置了 `all_frames`、`match_about_blank` 和 `match_origin_as_fallback`，用于处理编辑器位于 iframe 的页面。
-
-## 安装和构建
-
-需要安装 Node.js 和 npm。
-
-```powershell
+~~~sh
 git clone https://github.com/PtPPPPP/focussend-assistant.git
 cd focussend-assistant
-npm install
+npm ci
 npm run build
-```
+~~~
 
-构建完成后会生成 `dist` 文件夹。浏览器加载的是 `dist`，不是项目根目录。
+1. 在地址栏打开 `chrome://extensions/` 或 `edge://extensions/`。
+2. 开启「开发者模式」，点击「加载已解压的扩展程序」，选择项目下的 **`dist/`** 目录。
+3. 刷新已打开的 QD China 和 Focussend 页面。在支持的页面点击浏览器工具栏中的扩展图标，打开侧边栏。
 
-在 Edge 中：
+更新源码后，重新运行 `npm run build`，在扩展管理页点击「重新加载」，再刷新两个网站的标签页。
 
-1. 打开 `edge://extensions/`。
-2. 开启“开发人员模式”。
-3. 点击“加载解压缩的扩展”。
-4. 选择项目中的 `dist` 文件夹。
+## 从文章到邮件草稿
 
-Chrome 的入口是 `chrome://extensions/`，操作步骤相同。
+### 1. 采集并核对文章
 
-扩展重新构建或重新加载后，已经打开的 QD China 和 Focussend 页面需要刷新一次，才能加载最新 Content Script。
+打开 [QD China](https://www.qd-china.com/) 的中文新闻详情页，网址路径应为 `/zh/news/detail/<文章标识>`。侧边栏显示「QD China 已连接」后，点击「采集文章」或「重新采集」，核对标题、内容块和图片数量。
 
-## 使用流程
+扩展按原文顺序整理内容。标题和图片各自成块，对齐方式相同的连续段落会合并，遇到图片或从普通段落切换到居中段落时会分块。例如，两段普通正文、一张图片和一段居中图注会生成三个内容块。
 
-### 1. 采集 QD China 文章
+侧边栏只保留当前文章。换文章前，可在「高级设置与诊断 → 文章与数据」中点击「导出 JSON」备份。要恢复文章，空白首页用「导入文章 JSON」，已有文章时用高级设置中的「导入 JSON」。建议仅导入自己导出的文件。
 
-1. 打开一篇 QD China 中文新闻详情页。
-2. 刷新页面，确保页面已经加载最新 Content Script。
-3. 打开扩展侧边栏。
-4. 确认侧边栏显示“QD China 已连接”。
-5. 点击“采集文章”。
+### 2. 放置标题和正文
 
-采集后，侧边栏会显示文章标题、正文块、预期 ModuleChunk 数量和图片清单。
+1. 在 [Focussend](https://main.focussend.com/) 打开含有可编辑文字模块的邮件模板，确认侧边栏显示「Focussend 已连接」。
+2. 在「自由排版」中选择标题或文字块，检查预览，再点击「放置到 Focussend」。
+3. 点击页面中要替换的 Froala 文字区域。选定前可点击「取消放置」。每次放置都要重新选择目标，包括位于 iframe 中的编辑器。
+4. 检查文字、列表、链接、颜色和加粗效果。若提示部分格式未保留，可在编辑器中调整，或用「复制纯文本」手动粘贴。
+5. 重复以上步骤，按需插入图片，最后在 Focussend 中预览并保存草稿。
 
-如果采集失败，可以在“高级设置与诊断”中点击“正文识别详情”，查看标题、发布日期、正文容器、结束边界和质量评分。
+写入校验只检查当前页面中目标编辑器的内容和格式，并检查同一 frame 中其他编辑器是否变化。请在 Focussend 中确认草稿已保存。
 
-### 2. 在 Focussend 中自由排版
+### 3. 下载并手动插入图片
 
-1. 打开 `https://main.focussend.com/` 或其他 Focussend 编辑器页面。
-2. 打开扩展侧边栏。
-3. 确认显示“Focussend 已连接”。
-4. 在“自由排版”中选择一个标题或文字内容块。
-5. 点击“放置到 Focussend”。
-6. 回到页面，点击要写入的具体 Froala 文字编辑区域。
-7. 等待写入和持久化校验完成。
+点击「一键下载全部图片」，或在「自由排版」中选择图片块，查看上下文并点击「下载图片」或「复制 URL」。单张下载沿用原文编号。批量下载会跳过重复地址和无效地址，因此编号可能不连续。
 
-每次放置都需要用户明确选择一个目标编辑区域。扩展不会自动创建模块，也不会自动移动、复制或删除 Focussend 模块。
+~~~text
+浏览器下载目录/
+└── QD推送图片/
+    └── 文章标题/
+        ├── 01.jpg
+        └── 02.png
+~~~
 
-图片内容块需要在 Focussend 中手动插入。扩展不再记录或显示内容块的放置状态，请直接以 Focussend 页面中的实际结果为准。
+- 目录名会清理特殊字符，最多保留 100 个字符，空标题使用「未命名推送」。
+- **重下前请将需要保留的文件备份到其他目录。** 扩展会先尝试删除自己记录的旧图，整篇重下清理该篇的记录，单张重下只清理匹配项。即使新下载失败，旧图也可能已被删除。同一目录下的同名文件可能被覆盖。
+- 侧边栏的「下载完成」统计的是浏览器已创建的下载任务。请在浏览器下载记录中确认文件已保存，再到 Focussend 手动上传和插入。
 
-### 3. 下载正文图片
+## 常见问题
 
-采集文章后，侧边栏主界面会直接显示“一键下载全部图片”，不需要展开高级设置。
+| 现象 | 操作 |
+| --- | --- |
+| 侧边栏未连接 | 确认当前网址在支持范围内，刷新网页，再点击侧边栏的 ↻。该按钮只重新检测连接。 |
+| 采集结果缺段或多出无关内容 | 在文章页打开「高级设置与诊断 → 正文识别详情」，查看正文容器、起止边界和质量评分。 |
+| 找不到文字区域或点击后校验失败 | 先检查实际内容，再用「诊断编辑器」和「Frame Route Inspector」查看目标。页面刷新、iframe 被替换或目标路由超过 15 分钟后，请重新选择。 |
+| 想测试写入 | 「测试 Froala 写入」和「测试 Focussend 放置链路」可能改动编辑器内容，请使用模板副本。 |
 
-图片下载路径为：
+## 权限与数据
 
-```text
-浏览器默认 Downloads/
-└─ QD推送图片/
-   └─ <清理后的文章标题>/
-      ├─ 01.jpg
-      ├─ 02.png
-      └─ 03.webp
-```
+[Manifest V3 配置](public/manifest.json) 限定了站点权限。QD China 支持 `qd-china.com` 和 `www.qd-china.com` 的 HTTP 与 HTTPS 页面，采集仅适用于上述中文新闻详情页。Focussend 使用 `https://*.focussend.com/*`，包括匹配的 iframe。
 
-文件名只使用英文数字编号和图片扩展名，不使用中文文件名。图片编号按照正文扫描顺序生成，并且保持：
+| 权限 | 用途 |
+| --- | --- |
+| `sidePanel`、`tabs` | 根据当前标签页启用侧边栏，识别文章页和编辑页。 |
+| `scripting` | 探测可访问的 frame，必要时重新注入内容脚本。 |
+| `storage` | 在本机保存当前文章、选中的内容块、选择器、样式预设、日志和图片下载记录。目标路由优先保存在会话存储中。 |
+| `downloads` | 启动图片下载，清理扩展记录的旧文件及其下载记录。 |
 
-```text
-扫描顺序 = 预览顺序 = 下载编号顺序
-```
+图片预览和下载会访问图片源站。文章 JSON 和日志可能包含原文、网址或编辑器信息，分享前请检查内容。
 
-标题目录会清理 Windows 非法字符、首尾空格、尾部句点，并限制长度。标题为空或清理后为空时使用“未命名推送”。
+## 开发与验证
 
-再次下载同一篇文章时，扩展只会尝试清理此前由扩展记录的图片下载任务。它不能删除用户手动添加、手动移动、手动重命名或浏览器已经失去记录的文件；这类情况会显示 warning，并继续下载当前图片。
-
-批量下载和单张下载使用相同的文件名规划和后台下载流程，默认不会为每张图片弹出保存对话框。
-
-下载结果会在侧边栏显示：
-
-```text
-下载完成：7 张
-失败：1 张
-03.jpg：浏览器下载失败
-```
-
-### 4. Content Script 健康检查
-
-在 QD China 页面，侧边栏检查 QD China Content Script。
-
-在 Focussend 页面，侧边栏检查 Focussend Content Script，并显示当前页面和已记录的 frame 信息。
-
-如果显示未连接：
-
-1. 确认当前标签页是 QD China 文章页或 Focussend 页面。
-2. 刷新页面。
-3. 如果扩展刚重新构建或重新加载，先在扩展管理页点击“重新加载”。
-4. 再次刷新网页并重新打开侧边栏。
-
-## 开发检查
-
-```powershell
+~~~sh
 npm run lint
 npm run typecheck
 npm test
 npm run build
-```
+~~~
 
-## 当前架构
+`npm run dev` 只启动 Vite 开发服务器。完整构建还会通过 [esbuild 脚本](scripts/build-extension.mjs) 打包后台服务和两个内容脚本。用 `npm run test:watch` 持续运行测试。
 
-```text
-QD 页面 DOM
-  → qdChinaContentScript
-  → qdChinaAdapter
-  → ParsedArticle
-  → chrome.storage.local
-  → Side Panel
-  → ModuleChunk
-  → 用户选择 Focussend 目标
-  → Focussend Content Script
-  → Background frame routing
-  → Froala writer
-```
+| 入口 | 职责 |
+| --- | --- |
+| [文章适配器](src/sites/qdChinaAdapter.ts) | 识别正文边界，按 DOM 顺序提取文字和图片。 |
+| [内容分块](src/focussend/moduleChunker.ts) · [侧边栏](src/sidepanel/App.ts) | 生成内容块，处理预览、选择和放置。 |
+| [后台服务](src/background/serviceWorker.ts) · [编辑器写入](src/focussend/moduleWriter.ts) | 将请求发往目标 frame，写入并校验富文本。 |
+| [下载计划](src/shared/imageDownloads.ts) · [下载执行](src/background/imageDownloader.ts) | 生成图片路径、清理旧记录并启动下载。 |
 
-图片下载链路为：
-
-```text
-ParsedArticle
-  → ArticleImageDownloadPlan
-  → Side Panel messaging
-  → Background imageDownloader
-  → chrome.downloads.download
-  → managedArticleDownloads
-```
-
-`ArticleImageDownloadPlan` 是图片标题目录、文件名、相对路径和图片顺序的唯一来源。`managedArticleDownloads` 只记录扩展自己成功创建的下载任务，用于下一次下载同一文章时做可解释的旧文件清理。
-
-持久化到浏览器扩展存储的内容包括：
-
-- 当前采集文章
-- 当前选中的 ModuleChunk
-- Focussend 选择器
-- 邮件文字样式预设
-- 操作日志
-- 扩展管理的图片下载记录
-
-当前主要保存在 Background Service Worker 内存中、同时可以通过主动探针重建的内容包括：
-
-- frame 注入记录
-- frame 诊断缓存
-- 选中目标到 frame 的快速路由缓存
-
-已经选中的目标路由会保存轻量元数据，并在 service worker 重启后通过 exact-frame PING 尝试恢复。路由有 15 分钟有效期；如果页面或 iframe 已经导航、销毁或替换，扩展会清理旧路由并要求重新选择。正在进行中的 picker session 不会被强行恢复。
-
-## 当前明确不包含的功能
-
-- 独立的“文字采集”列表。
-- ClipboardItem 富文本复制按钮。
-- 自动创建 Focussend 模块。
-- 自动插入 Focussend 图片。
-- 自动上传图片。
-- 自动保存或发送邮件。
+更多实现细节见[架构说明](docs/ARCHITECTURE.md)（英文）。[自动化测试](tests/) 使用 Vitest 和 jsdom。修改编辑器逻辑后，建议在真实浏览器的模板副本中放置两个不同的文字块，确认其他区域未变，再保存并重新打开草稿核对。
